@@ -6,13 +6,13 @@ import { PageHead } from '@/components/PageHead'
 import { Figure, FiguresPanel } from '@/components/Figure'
 import { DataTable } from '@/components/DataTable'
 import { Banner } from '@/components/Labels'
+import { NO_WHEN, SegmentedFilter, WhenFilter, whenTest, type When } from '@/components/ListFilters'
 import { StatusPill } from '@/components/StatusPill'
 import { Input } from '@/components/ui/input'
 import { useApi } from '@/lib/useApi'
 import { can, useSession, type Me } from '@/lib/session'
 import { dateIN, inr, months, pct } from '@/lib/format'
 import type { AppRow, Enquiry, QueueRow } from '@/lib/types'
-import { cn } from '@/lib/utils'
 
 function greeting(): string {
   const h = Number(new Intl.DateTimeFormat('en-IN', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }).format(new Date()))
@@ -22,6 +22,8 @@ function greeting(): string {
 const fig = <D,>(q: { data?: D; loading: boolean }, pick: (d: D) => string) => (q.data !== undefined ? pick(q.data) : q.loading ? undefined : '—')
 // A typed search matches the name or the reference, ignoring case.
 const matches = (q: string, ...fields: (string | null | undefined)[]) => !q || fields.some((f) => f?.toLowerCase().includes(q.toLowerCase()))
+
+const empty = (q: string, w: When, otherwise: string) => (q ? 'Nothing matches that search.' : w.range ? 'Nothing in that period.' : otherwise)
 
 const NEXT: Record<string, string> = {
   INTAKE: 'Complete the intake details', DOCS_PENDING: 'Upload and verify documents', DISCREPANCY: 'Resolve discrepancies',
@@ -52,35 +54,30 @@ const queueColumns: ColumnDef<QueueRow>[] = [
 ]
 
 /** "Needs you": a heading with a search box, the filters with their counts, then the list. */
-function NeedsYou<K extends string>({ filters, show, onShow, q, onQ, children }: {
+function NeedsYou<K extends string>({ filters, show, onShow, q, onQ, when, onWhen, children }: {
   filters: { key: K; label: string; count: number | undefined }[]
   show: K
   onShow: (k: K) => void
   q: string
   onQ: (q: string) => void
+  when: When
+  onWhen: (w: When) => void
   children: ReactNode
 }) {
   return (
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-3">
-        <h2 className="section-head">Needs you</h2>
-        <div className="relative w-80">
+        <h2 className="section-head shrink-0 whitespace-nowrap">Needs you</h2>
+        {/* The date filter sits on its own, beside the search: it narrows the list, the counts below stay as totals. */}
+        <div className="flex min-w-0 items-center justify-end gap-3">
+        <WhenFilter when={when} onWhen={onWhen} />
+        <div className="relative w-80 min-w-44 shrink">
           <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input className="pl-8" placeholder="Name or reference" value={q} onChange={(e) => onQ(e.target.value)} aria-label="Search the list" />
         </div>
-      </div>
-      {/* The filters as one segmented bar, centred: a white pill holding the options, the chosen one filled with the brand colour. */}
-      <div className="flex justify-center">
-        <div className="inline-flex w-fit flex-wrap items-center justify-center gap-1 rounded-full border border-zinc-300 bg-surface p-1 shadow-sm" role="group" aria-label="Show">
-          {filters.map((f) => (
-            <button key={f.key} type="button" onClick={() => onShow(f.key)} aria-pressed={show === f.key}
-              className={cn('inline-flex cursor-pointer items-center rounded-full px-[14.5px] py-[8.5px] text-[15.5px] font-medium whitespace-nowrap transition-all',
-                show === f.key ? 'bg-brand text-white shadow-sm' : 'text-ink-2 hover:bg-zinc-100 hover:text-foreground')}>
-              {f.label}<span className="ml-1.5 tabular-nums opacity-80">{f.count ?? '—'}</span>
-            </button>
-          ))}
         </div>
       </div>
+      <SegmentedFilter filters={filters} show={show} onShow={onShow} />
       {children}
     </section>
   )
@@ -98,6 +95,7 @@ function OfficerView() {
   const navigate = useNavigate()
   const [show, setShow] = useState<OfficerKey>('all')
   const [q, setQ] = useState('')
+  const [when, setWhen] = useState<When>(NO_WHEN)
   const toggle = (k: OfficerKey) => setShow(show === k ? 'all' : k)  // a second click on the same box shows everything again
   const drafts = useApi<{ enquiries: Enquiry[]; counts: Record<string, number> }>('/enquiries?status=DRAFT')
   const apps = useApi<{ applications: AppRow[]; counts: Record<string, number> }>('/applications')
@@ -107,8 +105,9 @@ function OfficerView() {
   const total = (...s: string[]) => apps.data && s.reduce((t, x) => t + (apps.data!.counts[x] ?? 0), 0)
   const draftTotal = drafts.data && (drafts.data.counts.DRAFT ?? 0)
   const group = GROUPS.find((g) => g.key === show)
-  const rows = by(...(group ? group.statuses : Object.keys(NEXT)))?.filter((a) => matches(q, a.full_name, a.reference))
-  const draftRows = drafts.data?.enquiries.filter((e) => matches(q, e.applicant.full_name, e.reference))
+  const inWhen = whenTest(when)
+  const rows = by(...(group ? group.statuses : Object.keys(NEXT)))?.filter((a) => matches(q, a.full_name, a.reference) && inWhen(a.updated_at))
+  const draftRows = drafts.data?.enquiries.filter((e) => matches(q, e.applicant.full_name, e.reference) && inWhen(e.updated_at))
   const tone = (s: string[]) => (total(...s) ? 'watch' : undefined)
   return (
     <>
@@ -119,7 +118,7 @@ function OfficerView() {
             onClick={() => toggle(g.key)} active={show === g.key} />
         ))}
       </FiguresPanel>
-      <NeedsYou show={show} onShow={setShow} q={q} onQ={setQ} filters={[
+      <NeedsYou show={show} onShow={setShow} q={q} onQ={setQ} when={when} onWhen={setWhen} filters={[
         { key: 'all' as OfficerKey, label: 'All', count: total(...Object.keys(NEXT)) },
         { key: 'drafts', label: 'Enquiry drafts', count: draftTotal },
         ...GROUPS.map((g) => ({ key: g.key as OfficerKey, label: g.label, count: total(...g.statuses) })),
@@ -127,11 +126,11 @@ function OfficerView() {
         {show === 'drafts'
           ? (drafts.error ? <Banner tone="problem">{drafts.error.message}</Banner> : (
             <DataTable rows={draftRows} columns={draftColumns} onRowClick={(e) => navigate(`/enquiries/${e.id}`)}
-              empty={q ? 'Nothing matches that search.' : 'No enquiry drafts.'} />
+              empty={empty(q, when, 'No enquiry drafts.')} />
           ))
           : (apps.error ? <Banner tone="problem">{apps.error.message}</Banner> : (
             <DataTable rows={rows} columns={appColumns} onRowClick={(a) => navigate(`/applications/${a.id}`)}
-              empty={q ? 'Nothing matches that search.' : group?.empty ?? 'Nothing waiting on you.'} />
+              empty={empty(q, when, group?.empty ?? 'Nothing waiting on you.')} />
           ))}
       </NeedsYou>
     </>
@@ -144,6 +143,7 @@ function ManagerView({ me }: { me: Me }) {
   const navigate = useNavigate()
   const [show, setShow] = useState<ManagerKey>('all')
   const [q, setQ] = useState('')
+  const [when, setWhen] = useState<When>(NO_WHEN)
   const toggle = (k: ManagerKey) => setShow(show === k ? 'all' : k)
   const mine = useApi<{ applications: QueueRow[] }>('/review/queue?scope=mine&limit=200')
   const free = useApi<{ applications: QueueRow[] }>('/review/queue?scope=unassigned&limit=200')
@@ -151,7 +151,8 @@ function ManagerView({ me }: { me: Me }) {
   const kpi = useApi<{ headline: { historical: { approval_rate: number | null } } }>(can(me, 'analytics.view') ? '/analytics/overview' : null)
   const both = mine.data && free.data ? [...mine.data.applications, ...free.data.applications.filter((f) => !mine.data!.applications.some((m) => m.id === f.id))] : undefined
   const source = show === 'mine' ? mine.data?.applications : show === 'unassigned' ? free.data?.applications : both
-  const rows = source?.filter((r) => matches(q, r.applicant, r.reference))
+  const inWhen = whenTest(when)
+  const rows = source?.filter((r) => matches(q, r.applicant, r.reference) && inWhen(r.forwarded_at))
   const error = mine.error ?? free.error
   return (
     <>
@@ -163,14 +164,14 @@ function ManagerView({ me }: { me: Me }) {
         <Figure label="Historical approval rate" value={fig(kpi, (d) => pct(d.headline.historical.approval_rate))} onClick={() => navigate('/analytics')} />
       </FiguresPanel>
       {health.data?.alerts.map((a) => <Banner key={a} tone="watch">{a}</Banner>)}
-      <NeedsYou show={show} onShow={setShow} q={q} onQ={setQ} filters={[
+      <NeedsYou show={show} onShow={setShow} q={q} onQ={setQ} when={when} onWhen={setWhen} filters={[
         { key: 'all' as ManagerKey, label: 'All', count: both?.length },
         { key: 'mine', label: 'My files', count: mine.data?.applications.length },
         { key: 'unassigned', label: 'Unassigned', count: free.data?.applications.length },
       ]}>
         {error ? <Banner tone="problem">{error.message}</Banner> : (
           <DataTable rows={rows} columns={queueColumns} onRowClick={(r) => navigate(`/applications/${r.id}/decision`)}
-            empty={q ? 'Nothing matches that search.' : show === 'mine' ? 'Nothing assigned to you.' : show === 'unassigned' ? 'Nothing waiting to be picked up.' : 'Nothing waiting on you.'} />
+            empty={empty(q, when, show === 'mine' ? 'Nothing assigned to you.' : show === 'unassigned' ? 'Nothing waiting to be picked up.' : 'Nothing waiting on you.')} />
         )}
       </NeedsYou>
     </>

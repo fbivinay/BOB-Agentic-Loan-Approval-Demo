@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input'
 import { PageHead } from '@/components/PageHead'
 import { Figure, FiguresPanel } from '@/components/Figure'
 import { DataTable } from '@/components/DataTable'
+import { NO_WHEN, SegmentedFilter, WhenFilter, whenTest, type When } from '@/components/ListFilters'
 import { Pill, StatusPill } from '@/components/StatusPill'
 import { Need } from '@/components/ProtectedRoute'
 import { useApi } from '@/lib/useApi'
@@ -50,6 +51,7 @@ function EnquiryList() {
   const [filter, setFilter] = useState<Status | null>('DRAFT')
   const [typed, setTyped] = useState('')
   const [q, setQ] = useState('')
+  const [when, setWhen] = useState<When>(NO_WHEN)
   const qs = q ? `&q=${encodeURIComponent(q)}` : ''
   const lists = {
     DRAFT: useApi<{ enquiries: Enquiry[]; counts: Record<string, number> }>(`/enquiries?status=DRAFT${qs}`),
@@ -59,9 +61,11 @@ function EnquiryList() {
   // exact totals from the database (every list carries them), not a count of the rows on screen
   const counts = (lists.DRAFT.data ?? lists.CONVERTED.data ?? lists.CLOSED.data)?.counts
   const count = (s: Status) => (counts ? String(counts[s] ?? 0) : STATUSES.every((x) => lists[x].error) ? '—' : undefined)
-  const rows = filter ? lists[filter].data?.enquiries
+  const inWhen = whenTest(when)
+  const rows = (filter ? lists[filter].data?.enquiries
     : STATUSES.some((s) => !lists[s].data) ? undefined
-    : STATUSES.flatMap((s) => lists[s].data!.enquiries).sort((a, b) => b.updated_at.localeCompare(a.updated_at))
+    : STATUSES.flatMap((s) => lists[s].data!.enquiries).sort((a, b) => b.updated_at.localeCompare(a.updated_at)))?.filter((e) => inWhen(e.updated_at))
+  const allCount = counts ? String(STATUSES.reduce((t, s) => t + (counts[s] ?? 0), 0)) : count('DRAFT')
   const error = STATUSES.map((s) => lists[s].error).find(Boolean)
 
   return (
@@ -80,16 +84,26 @@ function EnquiryList() {
           onClick={() => setFilter(filter === 'CLOSED' ? null : 'CLOSED')} active={filter === 'CLOSED'} />
       </FiguresPanel>
       <div className="flex items-center justify-between gap-3">
-        <h2 className="section-head">{filter ? `${filter[0]}${filter.slice(1).toLowerCase()} enquiries` : 'All enquiries'}</h2>
-        <form className="relative w-96" onSubmit={(e) => { e.preventDefault(); setQ(typed.trim()) }}>
+        <h2 className="section-head shrink-0 whitespace-nowrap">{filter ? `${filter[0]}${filter.slice(1).toLowerCase()} enquiries` : 'All enquiries'}</h2>
+        {/* The time filter sits on its own, beside the search: it narrows the list, the counts stay as totals. */}
+        <div className="flex min-w-0 items-center justify-end gap-3">
+        <WhenFilter when={when} onWhen={setWhen} />
+        <form className="relative w-96 min-w-44 shrink" onSubmit={(e) => { e.preventDefault(); setQ(typed.trim()) }}>
           <Search className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input className="pl-8" placeholder="Reference, mobile, name or customer ID" value={typed}
             onChange={(e) => { setTyped(e.target.value); if (!e.target.value) setQ('') }} />
         </form>
+        </div>
       </div>
+      <SegmentedFilter show={filter ?? 'ALL'} onShow={(k) => setFilter(k === 'ALL' ? null : k)} filters={[
+        { key: 'ALL' as Status | 'ALL', label: 'All', count: allCount },
+        { key: 'DRAFT', label: 'Drafts', count: count('DRAFT') },
+        { key: 'CONVERTED', label: 'Converted', count: count('CONVERTED') },
+        { key: 'CLOSED', label: 'Closed', count: count('CLOSED') },
+      ]} />
       {error ? <p className="text-sm text-problem">{error.message}</p> : (
         <DataTable rows={rows} columns={columns} onRowClick={(e) => navigate(`/enquiries/${e.id}`)}
-          empty={q ? 'No enquiry matches that search.' : 'No enquiries here yet.'} />
+          empty={q ? 'No enquiry matches that search.' : when.range ? 'No enquiries in that period.' : 'No enquiries here yet.'} />
       )}
     </div>
   )
