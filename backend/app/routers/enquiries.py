@@ -7,7 +7,7 @@ enquiries tables, plus the application and its requested terms at the moment of 
 
 import json
 import re
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -196,8 +196,19 @@ def create_enquiry(body: EnquiryCreate, staff: Staff = Depends(require_permissio
 
 LIST_LIMIT = 500  # rows a list returns (most recently updated first); the figures come from exact counts, never from the rows
 
+
+def in_period(column: str, since: datetime | None, until: datetime | None) -> tuple[str, list]:
+    """The list's time filter as SQL: `since` inclusive, `until` exclusive. Applied before counting, so figures follow the filter."""
+    sql, params = "", []
+    if since:
+        sql, params = sql + f" AND {column} >= %s", params + [since]
+    if until:
+        sql, params = sql + f" AND {column} < %s", params + [until]
+    return sql, params
+
 @router.get("/enquiries")
 def list_enquiries(status: Literal["DRAFT", "CONVERTED", "CLOSED"] | None = None, q: str | None = Query(default=None, max_length=60),
+                   since: datetime | None = None, until: datetime | None = None,
                    staff: Staff = Depends(require_any_permission("enquiry.manage", "enquiry.view")), conn=Depends(get_conn)):
     # `counts`: every status's exact total for the same search (whatever the status filter), so a figure never says "50+"
     where, params = " FROM enquiries e JOIN applicants a ON a.id = e.applicant_id WHERE true", []
@@ -212,6 +223,8 @@ def list_enquiries(status: Literal["DRAFT", "CONVERTED", "CLOSED"] | None = None
         else:
             where += " AND (a.full_name ILIKE %s OR a.customer_id = %s)"
             params += [f"%{s}%", s.upper()]
+    period, period_params = in_period("e.updated_at", since, until)
+    where, params = where + period, params + period_params
     counts = {r["status"]: r["n"] for r in conn.execute("SELECT e.status, count(*) AS n" + where + " GROUP BY 1", params).fetchall()}
     if status:
         where += " AND e.status = %s"

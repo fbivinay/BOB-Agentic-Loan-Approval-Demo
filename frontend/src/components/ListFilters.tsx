@@ -11,17 +11,27 @@ export const NO_WHEN: When = { range: '', from: '', to: '' }
 const istDayFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' })  // en-CA formats as YYYY-MM-DD
 const istDay = (iso: string | Date) => istDayFmt.format(new Date(iso))
 
-/** A test for one row's timestamp, built once per render so "now" is read once. */
-export function whenTest(w: When): (iso: string | null | undefined) => boolean {
-  if (!w.range) return () => true
-  if (w.range === 'custom') return (iso) => !!iso && (!w.from || istDay(iso) >= w.from) && (!w.to || istDay(iso) <= w.to)
-  const since = new Date(), n = parseInt(w.range)
-  if (w.range.endsWith('d')) since.setDate(since.getDate() - n)
-  else since.setMonth(since.getMonth() - n)
-  return (iso) => !!iso && new Date(iso) >= since
+const DAY_MS = 86_400_000
+const istMidnight = (day: string) => new Date(`${day}T00:00:00+05:30`).getTime()
+
+/** The filter as query parameters (`&since=…&until=…`, until exclusive) so the server filters the rows AND the counts.
+ *  Reads "now", so wrap it in useMemo on `when`: a new string every render would refetch every render. */
+export function whenQuery(w: When): string {
+  let since: number | undefined, until: number | undefined
+  if (w.range === 'custom') {
+    if (w.from) since = istMidnight(w.from)
+    if (w.to) until = istMidnight(w.to) + DAY_MS  // the whole "to" day is included
+  } else if (w.range) {
+    const d = new Date(), n = parseInt(w.range)
+    if (w.range.endsWith('d')) d.setDate(d.getDate() - n)
+    else d.setMonth(d.getMonth() - n)
+    since = d.getTime()
+  }
+  return (since ? `&since=${new Date(since).toISOString()}` : '') + (until ? `&until=${new Date(until).toISOString()}` : '')
 }
 
-/** One time filter in its own pill, kept apart from the status filters. Custom slides open a from–to pair. */
+/** One time filter in its own pill, kept apart from the status filters. Custom slides open a from–to pair.
+ *  The page passes the period to the server, so the list, the filter counts and the figure boxes all follow it. */
 export function WhenFilter({ when, onWhen }: { when: When; onWhen: (w: When) => void }) {
   const fromRef = useRef<HTMLInputElement>(null)
   const custom = when.range === 'custom'

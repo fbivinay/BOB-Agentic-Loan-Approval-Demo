@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useNavigate } from 'react-router-dom'
 import type { ColumnDef } from '@tanstack/react-table'
 import { Search } from 'lucide-react'
@@ -6,7 +6,7 @@ import { PageHead } from '@/components/PageHead'
 import { Figure, FiguresPanel } from '@/components/Figure'
 import { DataTable } from '@/components/DataTable'
 import { Banner } from '@/components/Labels'
-import { NO_WHEN, SegmentedFilter, WhenFilter, whenTest, type When } from '@/components/ListFilters'
+import { NO_WHEN, SegmentedFilter, WhenFilter, whenQuery, type When } from '@/components/ListFilters'
 import { StatusPill } from '@/components/StatusPill'
 import { Input } from '@/components/ui/input'
 import { useApi } from '@/lib/useApi'
@@ -68,7 +68,7 @@ function NeedsYou<K extends string>({ filters, show, onShow, q, onQ, when, onWhe
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-3">
         <h2 className="section-head shrink-0 whitespace-nowrap">Needs you</h2>
-        {/* The date filter sits on its own, beside the search: it narrows the list, the counts below stay as totals. */}
+        {/* The date filter sits on its own, beside the search: the server applies it, so the list, the counts and the figure boxes all follow it. */}
         <div className="flex min-w-0 items-center justify-end gap-3">
         <WhenFilter when={when} onWhen={onWhen} />
         <div className="relative w-80 min-w-44 shrink">
@@ -97,17 +97,17 @@ function OfficerView() {
   const [q, setQ] = useState('')
   const [when, setWhen] = useState<When>(NO_WHEN)
   const toggle = (k: OfficerKey) => setShow(show === k ? 'all' : k)  // a second click on the same box shows everything again
-  const drafts = useApi<{ enquiries: Enquiry[]; counts: Record<string, number> }>('/enquiries?status=DRAFT')
-  const apps = useApi<{ applications: AppRow[]; counts: Record<string, number> }>('/applications')
+  const period = useMemo(() => whenQuery(when), [when])
+  const drafts = useApi<{ enquiries: Enquiry[]; counts: Record<string, number> }>(`/enquiries?status=DRAFT${period}`)
+  const apps = useApi<{ applications: AppRow[]; counts: Record<string, number> }>(`/applications${period && `?${period.slice(1)}`}`)
   const all = apps.data?.applications
   const by = (...s: string[]) => all?.filter((a) => s.includes(a.status))
   // the figures and filter counts are exact totals from the database, never a count of the rows loaded
   const total = (...s: string[]) => apps.data && s.reduce((t, x) => t + (apps.data!.counts[x] ?? 0), 0)
   const draftTotal = drafts.data && (drafts.data.counts.DRAFT ?? 0)
   const group = GROUPS.find((g) => g.key === show)
-  const inWhen = whenTest(when)
-  const rows = by(...(group ? group.statuses : Object.keys(NEXT)))?.filter((a) => matches(q, a.full_name, a.reference) && inWhen(a.updated_at))
-  const draftRows = drafts.data?.enquiries.filter((e) => matches(q, e.applicant.full_name, e.reference) && inWhen(e.updated_at))
+  const rows = by(...(group ? group.statuses : Object.keys(NEXT)))?.filter((a) => matches(q, a.full_name, a.reference))
+  const draftRows = drafts.data?.enquiries.filter((e) => matches(q, e.applicant.full_name, e.reference))
   const tone = (s: string[]) => (total(...s) ? 'watch' : undefined)
   return (
     <>
@@ -125,11 +125,11 @@ function OfficerView() {
       ]}>
         {show === 'drafts'
           ? (drafts.error ? <Banner tone="problem">{drafts.error.message}</Banner> : (
-            <DataTable rows={draftRows} columns={draftColumns} onRowClick={(e) => navigate(`/enquiries/${e.id}`)}
+            <DataTable serial rows={draftRows} columns={draftColumns} onRowClick={(e) => navigate(`/enquiries/${e.id}`)}
               empty={empty(q, when, 'No enquiry drafts.')} />
           ))
           : (apps.error ? <Banner tone="problem">{apps.error.message}</Banner> : (
-            <DataTable rows={rows} columns={appColumns} onRowClick={(a) => navigate(`/applications/${a.id}`)}
+            <DataTable serial rows={rows} columns={appColumns} onRowClick={(a) => navigate(`/applications/${a.id}`)}
               empty={empty(q, when, group?.empty ?? 'Nothing waiting on you.')} />
           ))}
       </NeedsYou>
@@ -145,14 +145,14 @@ function ManagerView({ me }: { me: Me }) {
   const [q, setQ] = useState('')
   const [when, setWhen] = useState<When>(NO_WHEN)
   const toggle = (k: ManagerKey) => setShow(show === k ? 'all' : k)
-  const mine = useApi<{ applications: QueueRow[] }>('/review/queue?scope=mine&limit=200')
-  const free = useApi<{ applications: QueueRow[] }>('/review/queue?scope=unassigned&limit=200')
+  const period = useMemo(() => whenQuery(when), [when])
+  const mine = useApi<{ applications: QueueRow[] }>(`/review/queue?scope=mine&limit=200${period}`)
+  const free = useApi<{ applications: QueueRow[] }>(`/review/queue?scope=unassigned&limit=200${period}`)
   const health = useApi<{ alerts: string[] }>(can(me, 'system.view') ? '/system/health' : null)
   const kpi = useApi<{ headline: { historical: { approval_rate: number | null } } }>(can(me, 'analytics.view') ? '/analytics/overview' : null)
   const both = mine.data && free.data ? [...mine.data.applications, ...free.data.applications.filter((f) => !mine.data!.applications.some((m) => m.id === f.id))] : undefined
   const source = show === 'mine' ? mine.data?.applications : show === 'unassigned' ? free.data?.applications : both
-  const inWhen = whenTest(when)
-  const rows = source?.filter((r) => matches(q, r.applicant, r.reference) && inWhen(r.forwarded_at))
+  const rows = source?.filter((r) => matches(q, r.applicant, r.reference))
   const error = mine.error ?? free.error
   return (
     <>
@@ -170,7 +170,7 @@ function ManagerView({ me }: { me: Me }) {
         { key: 'unassigned', label: 'Unassigned', count: free.data?.applications.length },
       ]}>
         {error ? <Banner tone="problem">{error.message}</Banner> : (
-          <DataTable rows={rows} columns={queueColumns} onRowClick={(r) => navigate(`/applications/${r.id}/decision`)}
+          <DataTable serial rows={rows} columns={queueColumns} onRowClick={(r) => navigate(`/applications/${r.id}/decision`)}
             empty={empty(q, when, show === 'mine' ? 'Nothing assigned to you.' : show === 'unassigned' ? 'Nothing waiting to be picked up.' : 'Nothing waiting on you.')} />
         )}
       </NeedsYou>

@@ -30,7 +30,7 @@ from app.config import settings
 from app.db import get_conn, staff_tx
 from app.lakehouse import get_lakehouse
 from app.policy import indicative
-from app.routers.enquiries import LIST_LIMIT, active_rule_set, bank_facts, get_today
+from app.routers.enquiries import LIST_LIMIT, active_rule_set, in_period, bank_facts, get_today
 from app.storage import MAX_BYTES, get_storage, sniff
 
 router = APIRouter(tags=["applications"])
@@ -142,6 +142,7 @@ def require_intake_open(row: dict) -> None:
 # ---------------------------------------------------------------- read
 @router.get("/applications")
 def list_applications(status: APP_STATUS | None = None, q: str | None = Query(default=None, max_length=60),
+                      since: datetime | None = None, until: datetime | None = None,
                       staff: Staff = Depends(require_permission("application.view")), conn=Depends(get_conn)):
     # `counts`: every status's exact total for the same search (whatever the status filter), so a figure never says "50+"
     where, params = " FROM applications ap JOIN applicants a ON a.id = ap.applicant_id WHERE true", []
@@ -156,6 +157,8 @@ def list_applications(status: APP_STATUS | None = None, q: str | None = Query(de
         else:
             where += " AND (a.full_name ILIKE %s OR a.customer_id = %s)"
             params += [f"%{s}%", s.upper()]
+    period, period_params = in_period("ap.updated_at", since, until)
+    where, params = where + period, params + period_params
     counts = {r["status"]: r["n"] for r in conn.execute("SELECT ap.status, count(*) AS n" + where + " GROUP BY 1", params).fetchall()}
     if status:
         where += " AND ap.status = %s"

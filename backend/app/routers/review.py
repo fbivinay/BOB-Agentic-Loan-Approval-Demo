@@ -20,6 +20,7 @@ application_terms_guard, app_transition), records the AI snapshot and override f
 """
 
 import json
+from datetime import datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -32,6 +33,7 @@ from app.auth import Staff, require_permission
 from app.db import get_conn, staff_tx
 from app.policy import finance
 from app.routers.applications import load
+from app.routers.enquiries import in_period
 
 router = APIRouter(tags=["review"])
 REVIEW_STATUSES = ("FORWARDED", "UNDER_REVIEW", "RECONSIDERATION")
@@ -143,7 +145,8 @@ def forward(app_id: UUID, body: Forward, staff: Staff = Depends(require_permissi
 
 @router.get("/review/queue")
 def review_queue(scope: Literal["all", "mine", "unassigned"] = "all", status: Literal["FORWARDED", "UNDER_REVIEW", "RECONSIDERATION"] | None = None,
-                 limit: int = Query(default=50, ge=1, le=200), staff: Staff = Depends(require_permission("decision.make")), conn=Depends(get_conn)):
+                 limit: int = Query(default=50, ge=1, le=200), since: datetime | None = None, until: datetime | None = None,
+                 staff: Staff = Depends(require_permission("decision.make")), conn=Depends(get_conn)):
     sql = ("SELECT ap.id, ap.reference, ap.status, ap.version, ap.requested_amount, ap.requested_tenure_months, ap.ai_recommendation, ap.assessed_at, "
            "ap.forwarded_at, ap.assigned_to, sp.full_name AS assigned_name, a.full_name, a.bank_relationship, "
            "ap.referred_to_role, ap.referral_note, rb.full_name AS referred_by_name, processed_by(ap.id, %s) AS processed_by_me, "
@@ -157,6 +160,8 @@ def review_queue(scope: Literal["all", "mine", "unassigned"] = "all", status: Li
         params.append(staff.user_id)
     elif scope == "unassigned":
         sql += " AND ap.assigned_to IS NULL"
+    period, period_params = in_period("ap.forwarded_at", since, until)
+    sql, params = sql + period, params + period_params
     rows = conn.execute(sql + " ORDER BY ap.forwarded_at NULLS LAST, ap.reference LIMIT %s", (*params, limit)).fetchall()
     return {"applications": [{"id": str(r["id"]), "reference": r["reference"], "status": r["status"], "version": r["version"], "applicant": r["full_name"],
                               "relationship": r["bank_relationship"], "requested_amount": str(r["requested_amount"]), "requested_tenure_months": r["requested_tenure_months"],

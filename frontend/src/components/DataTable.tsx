@@ -20,6 +20,8 @@ interface Props<T> {
   empty?: ReactNode
   onRowClick?: (row: T) => void
   initialSorting?: SortingState
+  /** Adds an "SL No." column numbering the rows in the order shown (it follows sorting). */
+  serial?: boolean
 }
 
 export function DataTable<T>({
@@ -30,6 +32,7 @@ export function DataTable<T>({
   empty,
   onRowClick,
   initialSorting = [],
+  serial = false,
 }: Props<T>) {
   const [sorting, setSorting] = useState<SortingState>(initialSorting)
 
@@ -63,6 +66,7 @@ export function DataTable<T>({
         <thead>
           {table.getHeaderGroups().map((group) => (
             <tr key={group.id}>
+              {serial && <th className="w-16 whitespace-nowrap">SL No.</th>}
               {group.headers.map((header) => {
                 const sortable = header.column.getCanSort()
                 const dir = header.column.getIsSorted()
@@ -96,6 +100,7 @@ export function DataTable<T>({
           {loading
             ? Array.from({ length: skeletonRows }).map((_, i) => (
                 <tr key={i}>
+                  {serial && <td><div className="skel h-3.5 w-6" /></td>}
                   {columns.map((_c, j) => (
                     <td key={j}>
                       <div className="skel h-3.5 w-full max-w-[140px]" />
@@ -103,12 +108,13 @@ export function DataTable<T>({
                   ))}
                 </tr>
               ))
-            : table.getRowModel().rows.map((row) => (
+            : table.getRowModel().rows.map((row, i) => (
                 <tr
                   key={row.id}
                   onClick={onRowClick ? () => onRowClick(row.original) : undefined}
                   className={cn(onRowClick && 'cursor-pointer')}
                 >
+                  {serial && <td className="text-xs tabular-nums text-muted-foreground">{i + 1}</td>}
                   {row.getVisibleCells().map((cell) => (
                     <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>
                   ))}
