@@ -117,7 +117,7 @@ export function DisbursementTab({ app, reload }: TabProps) {
               confirmLabel="Release (simulated)"
               onConfirm={() => run(() => api(`/applications/${app.id}/disbursement/release`, { body: { expected_version: ver, confirm: true } }), { ok: 'Released (simulated)', onDone: done })} />
           ) : d?.status === 'CHECKLIST_COMPLETE' ? (
-            <p className="text-sm text-muted-foreground">Needs a different person to release.</p>
+            <p className="text-sm text-muted-foreground">Your role cannot release disbursements.</p>
           ) : <p className="text-sm text-muted-foreground">Available once the checklist is complete.</p>}
         </section>
       </div>

@@ -43,8 +43,8 @@ Product: the standard Baroda Personal Loan, demo only. Every figure is a `DEMO_A
 3. *As an Assistant Manager, I approve exactly the terms I saw, or decline with a reason, so that the decision is recorded and audited.*
    - Overriding the AI needs a written reason and writes `DECISION_OVERRIDE`.
    - If the terms changed since I opened the file, the approval is refused.
-4. *As an Assistant Manager, I release a simulated disbursement, so that the customer receives the confirmation.*
-   - Maker-checker applies.
+4. *As any staff member, I release a simulated disbursement once the loan is approved and the customer accepts, so that the customer receives the confirmation.*
+   - Four-eyes sits on the approval; after it, one person may record the acceptance, complete the checklist and release (migration 0021, owner request 2026-12-02).
    - No real transaction happens.
 5. *As an Assistant Manager, I view analytics and system health, so that I can see the pipeline and any stuck work.*
 
@@ -75,8 +75,8 @@ Product: the standard Baroda Personal Loan, demo only. Every figure is a `DEMO_A
 | `application.takeover` | | | ✔ | FIXED |
 | `application.refer` | | | ✔ | FIXED |
 | `terms.adjust` | | | ✔ | FIXED |
-| `disbursement.track` (acceptance, checklist) | ✔ | | | CONFIGURABLE |
-| `disbursement.release` | | ✔ | ✔ | CONFIGURABLE |
+| `disbursement.track` (acceptance, checklist) | ✔ | ✔ | ✔ | CONFIGURABLE |
+| `disbursement.release` | ✔ | ✔ | ✔ | CONFIGURABLE |
 | `disbursement.view` | ✔ | ✔ | ✔ | FIXED |
 | `policy.view` | ✔ | ✔ | ✔ | FIXED |
 | `policy.activate` (review reports, draft and activate rule sets) | | | ✔ | CONFIGURABLE |
@@ -124,7 +124,7 @@ stateDiagram-v2
 | UNDER_REVIEW | DECLINED | staff | `decision.make` | ✔ | As above |
 | UNDER_REVIEW | RECONSIDERATION | staff | `application.refer` | ✔ | As above |
 | APPROVED | SANCTIONED | staff or system | `decision.make` | | A human APPROVED decision; the letter, KFS and schedule exist |
-| SANCTIONED | DISBURSED | staff | `disbursement.release` | | A released simulated disbursement (acceptance, checklist, maker-checker) |
+| SANCTIONED | DISBURSED | staff | `disbursement.release` | | A released simulated disbursement (acceptance, checklist; any staff member after approval) |
 
 Every transition carries the application version (a stale screen gets 409) and writes a `STATUS_TRANSITION` audit event and an analytics event.
 

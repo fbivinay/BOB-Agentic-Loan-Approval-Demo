@@ -26,7 +26,7 @@ Sign-ins are the three one-click demo accounts: Loan Officer, Assistant Manager,
 | 2 | Review view: "AI recommendation, human decides", the reasons, eligible and current terms with EMI, and the demo limits. | `GET .../review` |
 | 3 | Approve the exact terms shown. The sanction pack is generated, the status becomes SANCTIONED, and the approval email goes to the test inbox with three PDFs. | `POST .../decision` |
 | 4 | Try declining a recommended case without a reason: refused. With a reason: recorded as an override. | `POST .../decision` |
-| 5 | Release the simulated disbursement. It is refused for whoever worked on the checklist, then released by a different person. The confirmation email follows. | `POST .../disbursement/release` |
+| 5 | Release the simulated disbursement: the Loan Officer who recorded the acceptance and the checklist releases it. The confirmation email follows. | `POST .../disbursement/release` |
 | 6 | Analytics: historical against live, AI against human, the funnel, the loan book. System health: queues, budgets, monitoring. | `GET /analytics/overview`, `GET /system/health` |
 
 ## 3. Branch Manager (about 5 minutes)
@@ -48,5 +48,5 @@ Sign-ins are the three one-click demo accounts: Loan Officer, Assistant Manager,
 | 0:30–1:30 | Loan Officer: customer search, enquiry, upload, extraction with quotes, a discrepancy, attestation. |
 | 1:30–2:30 | The assessment: rule results, a thin-file or new-to-credit case where the score is skipped and not failed, policy citations, the explanation. |
 | 2:30–3:30 | Assistant Manager: claim, approve exact terms, then the sanction letter, KFS (APR) and email. Show an override attempt without a reason being refused. |
-| 3:30–4:15 | Simulated disbursement with maker-checker, and the confirmation email. |
+| 3:30–4:15 | Simulated disbursement after approval, and the confirmation email. |
 | 4:15–5:00 | Branch Manager: a policy monitor finding from the real Bank of Baroda page, draft, golden cases, activation. Analytics. Close on "AI recommends, humans decide, everything is audited". |

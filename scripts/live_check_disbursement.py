@@ -1,10 +1,10 @@
 """Live check of the simulated disbursement against the real Supabase project and Resend. It keeps no application data.
 
 1. The demo staff sign in with Supabase Auth: the disbursement view of APP-2026-000001 loads with the SIMULATED banner and allows nothing
-   (the application is not sanctioned), and the Loan Officer cannot release.
+   (the application is not sanctioned), and nothing can be released before sanction.
 2. Inside one database transaction that is rolled back at the end, a throwaway synthetic application (fixed reference, so no reference
-   number is used up) is approved by the demo Assistant Manager, sanctioned and released, exercising every live guard: checklist
-   completeness, permissions, maker-checker and the approved-amount cap.
+   number is used up) is approved by the demo Assistant Manager, sanctioned, and then accepted, checked and released by the same Loan
+   Officer (migration 0021), exercising the live guards: checklist completeness and the approved-amount cap.
 3. The real confirmation email for that release is rendered from the live data and sent through Resend to the demo inbox.
 
     backend/.venv/Scripts/python scripts/live_check_disbursement.py
@@ -46,8 +46,8 @@ def main() -> int:
     v = api.get(f"/applications/{a1['id']}/disbursement", headers=h["LO"])
     check("disbursement view loads with the SIMULATED banner", v.status_code == 200 and "SIMULATED" in v.json()["banner"], v.text[:200])
     check("nothing is allowed before sanction", not any(v.json()["actions"].values()))
-    check("the Loan Officer cannot release", api.post(f"/applications/{a1['id']}/disbursement/release", headers=h["LO"],
-                                                      json={"expected_version": a1["version"], "confirm": True}).status_code == 403)
+    check("nothing is released before sanction", api.post(f"/applications/{a1['id']}/disbursement/release", headers=h["LO"],
+                                                          json={"expected_version": a1["version"], "confirm": True}).status_code == 409)
 
     with psycopg.connect(settings.supabase_db_url, row_factory=dict_row) as c:
         s = {r["role"]: r["user_id"] for r in c.execute("SELECT role, user_id FROM staff_profiles WHERE email = ANY(%s)", (list(EMAILS.values()),)).fetchall()}
@@ -101,14 +101,13 @@ def main() -> int:
             net, first = pd["figures"]["net_disbursed"], finance.add_months(date.today(), 1)
             release = ("UPDATE disbursements SET status = 'RELEASED', released_by = %s, simulated_reference = 'SIM-LIVEPROBE001', loan_account_number = 'SIMLN0000000000', "
                        "first_emi_date = %s, net_amount = %s WHERE id = %s")
-            check("live guard: the Loan Officer cannot release", refused(release, (lo, first, net, d), "disbursement.release"))
-            check("live guard: no more than the approved amount", refused(release, (am, first, 300001, d), "approved amount"))
-            c.execute(release, (am, first, net, d))
-            actor("STAFF", am, "ASSISTANT_MANAGER")
-            c.execute("SELECT app_transition(%s, 'DISBURSED', %s, 'STAFF', %s, 'live probe release')", (aid, ver + 2, am))
+            check("live guard: no more than the approved amount", refused(release, (lo, first, 300001, d), "approved amount"))
+            c.execute(release, (lo, first, net, d))  # the officer who recorded the acceptance and the checklist may release (0021)
+            actor("STAFF", lo, "LOAN_OFFICER")
+            c.execute("SELECT app_transition(%s, 'DISBURSED', %s, 'STAFF', %s, 'live probe release')", (aid, ver + 2, lo))
             row = c.execute("SELECT is_simulated, terms_id, released_by_role FROM disbursements WHERE id = %s", (d,)).fetchone()
-            check("live: release is simulated, tied to the approved terms, by the Assistant Manager",
-                  row["is_simulated"] and row["terms_id"] == terms and row["released_by_role"] == "ASSISTANT_MANAGER")
+            check("live: release is simulated, tied to the approved terms, by the Loan Officer who prepared it",
+                  row["is_simulated"] and row["terms_id"] == terms and row["released_by_role"] == "LOAN_OFFICER")
             actor("SYSTEM")
             email_id = outbox.queue(c, aid, "DISBURSEMENT_CONFIRMATION", "Your personal loan is disbursed (simulated) - APP-LIVE-PROBE (demo)", [], settings.email_redirect_to)
             html, text, files = outbox.disbursement_content(c, email_id)

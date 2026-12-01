@@ -10,7 +10,7 @@ const QA: [string, string][] = [
   ['Is there an OCR engine?',
     'No. Born-digital PDFs are read from their own text layer. Scans and photos are read by Gemini from the image, labelled "Read by Gemini (AI, not OCR)", and every value is an AI suggestion until a person verifies it.'],
   ['Why is disbursement simulated?',
-    'A demo must never move money. The release follows the real steps (customer acceptance, a pre-disbursement checklist and a maker-checker release by a different person), but it records a simulated reference and credits no account.'],
+    'A demo must never move money. The release follows the real steps (a manager who did not process the file approves it; then any staff member records the customer’s acceptance, completes the pre-disbursement checklist and releases it), but it records a simulated reference and credits no account.'],
   ['Where do the policy figures come from?',
     'From a versioned rule set. Each figure is labelled either as a demo assumption or as verified, with a quote from the official Bank of Baroda or RBI page. A daily monitor compares the official pages with the rules and proposes reviews.'],
   ['Who can change a rule?',

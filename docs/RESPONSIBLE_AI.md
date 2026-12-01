@@ -25,7 +25,7 @@
 - **Every document value** that becomes evidence is confirmed or keyed by the Loan Officer. A value whose quote is not on its page is flagged and must be confirmed. Prepared demo data is never evidence.
 - **Maker-checker:**
   - Loan Officers cannot decide.
-  - Whoever recorded the customer's acceptance or worked on the pre-disbursement checklist cannot release the disbursement.
+  - A manager who processed a file cannot approve it. After approval, any staff member may record the customer's acceptance, complete the pre-disbursement checklist and release the disbursement (owner decision, 2026-12-02).
   - A Branch Manager takes over another reviewer's file only with a recorded reason.
 - **Policy changes:**
   1. The monitor writes reports and proposals.

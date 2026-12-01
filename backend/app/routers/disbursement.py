@@ -1,12 +1,12 @@
 """Simulated disbursement: no real banking transaction, ever (the database forces is_simulated).
 
   GET  /applications/{id}/disbursement             status, KFS validity, acceptance, checklist, release details, confirmation email, actions
-  POST /applications/{id}/disbursement/acceptance  Loan Officer (disbursement.track): the customer accepted the sanction and the KFS at the
+  POST /applications/{id}/disbursement/acceptance  Any staff member (disbursement.track): the customer accepted the sanction and the KFS at the
                                                    branch. After the KFS validity period a reason is required (the bank re-confirmed the terms).
-  POST /applications/{id}/disbursement/checklist   Loan Officer: KFS acknowledged, loan agreement executed, repayment mandate registered,
+  POST /applications/{id}/disbursement/checklist   Any staff member: KFS acknowledged, loan agreement executed, repayment mandate registered,
                                                    original KYC verified. All four confirmed -> CHECKLIST_COMPLETE.
-  POST /applications/{id}/disbursement/release     Assistant / Branch Manager (disbursement.release, a demo permission): a different person
-                                                   from the one who recorded the acceptance or completed the checklist. Records a simulated
+  POST /applications/{id}/disbursement/release     Any staff member (disbursement.release, a demo permission), including the one who recorded
+                                                   the acceptance and the checklist: four-eyes sits on the approval (0021). Records a simulated
                                                    reference, a loan account number, the first EMI date and the net amount credited; the
                                                    application moves to DISBURSED; the confirmation email is queued, all in one transaction.
 
@@ -58,11 +58,6 @@ def _row(conn, app_id) -> dict | None:
     return conn.execute("SELECT * FROM disbursements WHERE application_id = %s", (app_id,)).fetchone()
 
 
-def _processed(conn, app_id, user_id) -> bool:
-    """Four-eyes (migration 0016): the database's one definition of who did processing work on the application."""
-    return conn.execute("SELECT processed_by(%s, %s) AS p", (app_id, user_id)).fetchone()["p"]
-
-
 def _kfs_valid_until(conn, app_id) -> date | None:
     k = conn.execute("SELECT created_at FROM generated_documents WHERE application_id = %s AND kind = 'KFS'", (app_id,)).fetchone()
     return sanction.working_days_after(k["created_at"].astimezone(timezone.utc).date(), sanction.KFS_VALIDITY_WORKING_DAYS) if k else None
@@ -98,7 +93,7 @@ def view(app_id: UUID, staff: Staff = Depends(require_permission("disbursement.v
                    "first_emi_date": (d["first_emi_date"] if d and d["first_emi_date"] else f["first_instalment_date"]).isoformat()}
     email = conn.execute("SELECT status, to_address, last_error, updated_at FROM email_outbox WHERE application_id = %s AND kind = 'DISBURSEMENT_CONFIRMATION'",
                          (app_id,)).fetchone()
-    p, mine = staff.permissions, staff.user_id
+    p = staff.permissions
     status = d["status"] if d else None
     return {
         "banner": BANNER, "application": {"id": str(a["id"]), "reference": a["reference"], "status": a["status"], "version": a["version"]},
@@ -116,9 +111,8 @@ def view(app_id: UUID, staff: Staff = Depends(require_permission("disbursement.v
         "actions": {
             "record_acceptance": "disbursement.track" in p and a["status"] == "SANCTIONED" and not (d and d["acceptance_recorded_at"]),
             "update_checklist": "disbursement.track" in p and a["status"] == "SANCTIONED" and bool(d and d["acceptance_recorded_at"]) and status != "RELEASED",
-            "release": "disbursement.release" in p and status == "CHECKLIST_COMPLETE"
-                       and mine not in (d["acceptance_recorded_by"], d["checklist_completed_by"], *d["checklist_contributors"])
-                       and not _processed(conn, app_id, mine)},  # four-eyes: not anyone who processed it
+            # four-eyes sits on the approval; after it, anyone with the permission releases (migration 0021)
+            "release": "disbursement.release" in p and status == "CHECKLIST_COMPLETE"},
         "permission_label": PERMISSION_LABEL,
     }
 
@@ -171,10 +165,6 @@ def release(app_id: UUID, body: Release, background: BackgroundTasks, staff: Sta
     d = _row(conn, app_id)
     if d is None or d["status"] != "CHECKLIST_COMPLETE":
         raise HTTPException(409, "Complete the customer's acceptance and the pre-disbursement checklist first")
-    if staff.user_id in (d["acceptance_recorded_by"], d["checklist_completed_by"], *d["checklist_contributors"]):
-        raise HTTPException(409, "Maker-checker: you recorded the acceptance or worked on the checklist, so another authorised person releases it")
-    if _processed(conn, app_id, staff.user_id):
-        raise HTTPException(403, "four-eyes: you processed this application, so another authorised manager releases it")
     pd = sanction.pack_data(conn, app_id, today)
     first_emi = finance.add_months(today, 1)
     with staff_tx(conn, staff.user_id, staff.role):

@@ -2,7 +2,7 @@
 
 A presales demonstration of how AI agents can speed up Personal Loan application and assessment while a human keeps the final decision. It is a demo only: all data is synthetic, interest rates and limits are illustrative `DEMO_ASSUMPTION` values, and nothing here is a loan offer or Bank of Baroda's actual policy.
 
-**Product:** Standard Baroda Personal Loan. **Roles:** Loan Officer, Assistant Manager, Branch Manager (demo permissions). All three can take a customer from enquiry to a forwarded application; only an Assistant Manager or Branch Manager decides or releases money, and never on a file they processed (four-eyes). An Assistant Manager can refer a file to the Branch Manager for a change of terms. **AI recommends; a person decides.**
+**Product:** Standard Baroda Personal Loan. **Roles:** Loan Officer, Assistant Manager, Branch Manager (demo permissions). All three can take a customer from enquiry to a forwarded application; only an Assistant Manager or Branch Manager decides, and never on a file they processed (four-eyes). Once a loan is approved and sanctioned, any of the three records the customer's acceptance, completes the checklist and releases the money. An Assistant Manager can refer a file to the Branch Manager for a change of terms. **AI recommends; a person decides.**
 
 **KYC and credit:** existing customers' verified KYC (with SAMPLE / DEMO account-opening documents) is reused, not asked for again; an out-of-date KYC is refreshed from the verified loan documents, and a new-to-bank customer's KYC record is created from them, with every version kept. Credit data is a DEMO / SIMULATED profile per PAN, fixed for the calendar month. Real documents can be uploaded for testing (real PAN format accepted, Aadhaar only masked).
 

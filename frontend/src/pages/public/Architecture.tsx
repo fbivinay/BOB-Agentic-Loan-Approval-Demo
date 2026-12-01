@@ -9,8 +9,8 @@ const MATRIX: [string, boolean, boolean, boolean, boolean][] = [
   ['Forward an assessed application', true, false, false, false],
   ['Claim, approve or decline', false, true, true, false],
   ['Take over, refer for reconsideration, adjust terms', false, false, true, false],
-  ['Record acceptance and the pre-disbursement checklist', true, false, false, true],
-  ['Release a simulated disbursement', false, true, true, true],
+  ['Record acceptance and the pre-disbursement checklist', true, true, true, true],
+  ['Release a simulated disbursement, once approved', true, true, true, true],
   ['Review reports, draft and activate rule sets', false, false, true, true],
   ['Analytics and system status', false, true, true, false],
 ]
