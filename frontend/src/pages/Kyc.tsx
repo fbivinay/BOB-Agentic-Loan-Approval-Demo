@@ -22,7 +22,7 @@ const columns: ColumnDef<KycRow>[] = [
   { accessorKey: 'city', header: 'City' },
   { accessorKey: 'kyc_status', header: 'KYC', cell: ({ row }) => <StatusPill status={row.original.kyc_status} /> },
   { accessorKey: 'verified_on', header: 'Verified on', cell: ({ row }) => <span className="text-xs">{dateIN(row.original.verified_on)}</span> },
-  { accessorKey: 'source', header: 'Latest change', cell: ({ row }) => <span className="text-xs">{SOURCE[row.original.source] ?? row.original.source} · v{row.original.version}</span> },
+  { accessorKey: 'source', header: 'Latest change', cell: ({ row }) => <span className="text-xs">{SOURCE[row.original.source] ?? row.original.source}</span> },
 ]
 
 export function Kyc() {
@@ -40,8 +40,7 @@ function List() {
   const { data, error } = useApi<{ total: number; profiles: KycRow[] }>(`/kyc?limit=200${q ? `&q=${encodeURIComponent(q)}` : ''}`)
   return (
     <div className="space-y-6">
-      <PageHead eyebrow="Customers" title="KYC records"
-        lede={`Each customer's verified KYC and the documents behind it, with every version kept.${data ? ` ${data.total} records on file.` : ''}`} />
+      <PageHead eyebrow="Customers" title="KYC records" />
       <div className="flex items-center justify-between gap-3">
         <h2 className="section-head">{q ? `Matching "${q}"` : 'Most recently changed'}</h2>
         <form className="relative w-96" onSubmit={(e) => { e.preventDefault(); setQ(typed.trim()) }}>

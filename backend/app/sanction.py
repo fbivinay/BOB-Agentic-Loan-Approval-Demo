@@ -335,4 +335,4 @@ def sanction_job(conn, job: dict, deps) -> None:
                for kind, (pdf, sha) in pack.items()]
         conn.execute("SELECT app_transition(%s, 'SANCTIONED', %s, 'SYSTEM', NULL, %s)",
                      (app_id, a["version"], f"Sanction pack generated from the approved terms ({d['sanction_no']}, {d['proposal_no']})"))
-        outbox.queue(conn, app_id, "APPROVAL", f"Your personal loan is sanctioned - {a['reference']} (demo)", ids, deps.email_redirect_to)
+        outbox.queue(conn, app_id, "APPROVAL", f"Your personal loan is sanctioned - {a['reference']}", ids, deps.email_redirect_to)

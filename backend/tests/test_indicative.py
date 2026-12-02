@@ -26,7 +26,7 @@ def codes(docs: list) -> set:
 def test_every_estimate_is_labelled_not_an_offer_and_names_its_policy():
     e = ind.estimate(RS, inp())
     assert "not a loan offer" in e["disclaimer"].lower() and "no credit bureau check" in e["disclaimer"].lower()
-    assert e["policy"].startswith("baroda_personal_loan v1")
+    assert e["policy"].startswith("baroda_personal_loan #1")
 
 
 def test_the_estimate_takes_no_bureau_or_external_check_input():

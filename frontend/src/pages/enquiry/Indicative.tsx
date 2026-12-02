@@ -30,7 +30,7 @@ export function Indicative({ est }: { est: Est }) {
             <dt className="text-muted-foreground">Monthly income used</dt><dd className="tabular">{inr(est.income_used)}</dd>
             <dt className="text-muted-foreground">Existing EMIs</dt><dd className="tabular">{inr(est.existing_emis)}</dd>
             <dt className="text-muted-foreground">Segment</dt><dd className="font-mono">{est.segment_hint}</dd>
-            <dt className="text-muted-foreground">Figures</dt><dd><Pill>DEMO_ASSUMPTION</Pill></dd>
+            <dt className="text-muted-foreground">Figures</dt><dd><Pill>Assumption</Pill></dd>
           </dl>
           {est.notes.length > 0 && (
             <ul className="list-disc space-y-1 pl-4 text-xs text-ink-2">

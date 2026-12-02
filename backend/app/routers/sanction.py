@@ -42,7 +42,7 @@ def _email_view(conn, e: dict) -> dict:
     events = conn.execute("SELECT event_type, occurred_at, raw FROM email_events WHERE email_id = %s ORDER BY id", (e["id"],)).fetchall()
     return {"id": str(e["id"]), "kind": e["kind"], "status": e["status"], "to_address": e["to_address"], "subject": e["subject"], "attempts": e["attempts"],
             "last_error": e["last_error"], "provider_message_id": e["provider_message_id"], "updated_at": e["updated_at"].isoformat(),
-            "attachments": len(e["attachment_ids"]), "routing": "Demo routing: sent to a test inbox, never to the synthetic customer's address",
+            "attachments": len(e["attachment_ids"]), "routing": "Sent to a test inbox, never to the customer's address",
             "events": [{"event": x["event_type"], "at": x["occurred_at"].isoformat()} for x in events],
             "can_resend": e["status"] in ("BOUNCED", "FAILED")}
 
@@ -62,7 +62,7 @@ def sanction_pack(app_id: UUID, staff: Staff = Depends(require_permission("appli
             "documents": [{"id": str(d["id"]), "kind": d["kind"], "sha256": d["sha256"], "created_at": d["created_at"].isoformat(),
                            "terms": {"amount": str(d["amount"]), "rate_bp": d["rate_bp"], "tenure_months": d["tenure_months"]}} for d in docs],
             "approval_email": _email_view(conn, email) if email else None,
-            "label": "Demo documents from synthetic data and demo parameters. Not issued by Bank of Baroda and not a loan offer."}
+            "label": "Not issued by Bank of Baroda and not a loan offer."}
 
 
 @router.get("/applications/{app_id}/sanction-pack/{kind}/url")

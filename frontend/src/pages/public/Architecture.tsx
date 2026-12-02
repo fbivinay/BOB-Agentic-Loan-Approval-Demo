@@ -10,8 +10,7 @@ const MATRIX: [string, boolean, boolean, boolean, boolean][] = [
   ['Claim, approve or decline', false, true, true, false],
   ['Take over, refer for reconsideration, adjust terms', false, false, true, false],
   ['Record acceptance and the pre-disbursement checklist', true, true, true, true],
-  ['Release a simulated disbursement, once approved', true, true, true, true],
-  ['Review reports, draft and activate rule sets', false, false, true, true],
+  ['Release a disbursement, once approved', true, true, true, true],
   ['Analytics and system status', false, true, true, false],
 ]
 
@@ -28,18 +27,17 @@ function Diagram({ title, chart, caption }: { title: string; chart: string; capt
 
 export function Architecture() {
   return (
-    <PublicLayout eyebrow="Architecture" title="How it fits together"
-      lede="The AI extracts, checks, retrieves policy and recommends. People decide, and the database enforces that. Free tiers and synthetic data only.">
+    <PublicLayout eyebrow="Architecture" title="How it fits together">
       <Diagram title="System context" chart={SYSTEM}
         caption="The backend is the only client of the database, storage, BigQuery, Gemini and Resend. The browser holds only the Supabase anon key and the signed-in person's token; roles are read from the database on every request." />
       <Diagram title="A loan, start to finish" chart={LIFECYCLE}
         caption="Every status change is a database transition with its actor, and the append-only audit trail records who did what and why." />
       <Diagram title="Document graph" chart={DOCUMENT_GRAPH}
-        caption="One labelled text method per document. Prepared demo text is never evidence, and every AI value is a suggestion until a person confirms it." />
+        caption="One labelled text method per document. Prepared text is never evidence, and every AI value is a suggestion until a person confirms it." />
       <Diagram title="Assessment graph" chart={ASSESSMENT_GRAPH}
         caption="The recommendation comes from the deterministic engine alone. A missing credit history is never a failure: thin-file and new-to-credit applicants are assessed on the evidence that exists." />
       <Diagram title="Policy monitor" chart={MONITOR}
-        caption="The monitor can only write reports and proposals. A rule changes only when a Branch Manager drafts a version, the golden cases pass and they activate it with a reason." />
+        caption="Each proposal becomes a candidate rule set with that one change. It goes live automatically only if the golden cases pass; a figure for a group the rules cannot express, or two sources that disagree, is never applied." />
       <Section title="Who may do what">
         <div className="data-table-wrap">
           <table className="data-table">
@@ -49,7 +47,7 @@ export function Architecture() {
                 <tr key={what}>
                   <td className="whitespace-normal!">{what}</td>
                   {[lo, am, bm].map((v, i) => <td key={i} className="text-center">{v ? '✔' : ''}</td>)}
-                  <td className="text-xs">{demo ? 'Demo permission' : 'Fixed'}</td>
+                  <td className="text-xs">{demo ? 'Configurable' : 'Fixed'}</td>
                 </tr>
               ))}
             </tbody>

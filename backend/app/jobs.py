@@ -186,9 +186,9 @@ def _process(conn, doc: dict, job: dict, deps: Deps, step) -> None:
         prepared = deps.store.prepared_values(doc["sha256"])
         if prepared:
             step("text", method="PREPARED_DEMO_TEXT")
-            rows = [{"field": k, "value": docproc.normalise(spec[k][0], prepared.get(k))[0], "check_note": "Prepared demo data — not OCR"} for k in spec]
+            rows = [{"field": k, "value": docproc.normalise(spec[k][0], prepared.get(k))[0], "check_note": "Prepared data — not OCR"} for k in spec]
             _save_fields(conn, doc_id, rows, "PREPARED_DEMO_TEXT", "PREPARED_DEMO_TEXT", None)
-            _set_doc(conn, doc_id, "NEEDS_MANUAL_REVIEW", "Prepared demo data — not OCR. Confirm or re-key each value from the document image before verifying.",
+            _set_doc(conn, doc_id, "NEEDS_MANUAL_REVIEW", "Prepared data — not OCR. Confirm or re-key each value from the document image before verifying.",
                      text_method="PREPARED_DEMO_TEXT")
             return
         if deps.gemini is None:

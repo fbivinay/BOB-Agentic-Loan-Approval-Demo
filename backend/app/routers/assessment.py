@@ -53,7 +53,7 @@ def get_assessment(app_id: UUID, staff: Staff = Depends(require_permission("asse
                                          "error": run["error"], "started_at": run["started_at"].isoformat(),
                                          "finished_at": run["finished_at"].isoformat() if run["finished_at"] else None, "steps": run["steps"], "output": run["output"]},
         "eligible_terms": None if terms is None else {"amount": str(terms["amount"]), "rate_bp": terms["rate_bp"], "tenure_months": terms["tenure_months"],
-                                                       "label": "Computed by the policy engine under demo parameters; a human sets approved terms"},
+                                                       "label": "Computed by the policy engine; a human sets approved terms"},
     }
 
 

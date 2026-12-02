@@ -18,7 +18,7 @@ const LABELS: Record<string, string> = {
   KFS: 'Key Facts Statement', EMI_SCHEDULE: 'EMI schedule', AWAITING_OCR: 'Waiting to be read', ETB_EST: 'Existing customer, established credit',
   RECOMMENDED_FOR_APPROVAL: 'Recommended for approval', SALARY_SLIPS_3M: 'Salary slips (3 months)', BANK_STATEMENT_6M: 'Bank statement (6 months)',
   ITR_1Y: 'Income tax return (1 year)', AADHAAR_MASKED: 'Masked Aadhaar', PAN_CARD: 'PAN card', ADDRESS_PROOF: 'Address proof', EMPLOYMENT_PROOF: 'Employment proof', SUPPORTING: 'Supporting document',
-  M: 'Male', F: 'Female', O: 'Other',
+  M: 'Male', F: 'Female', O: 'Other', DEMO_ASSUMPTION: 'Assumption', PREPARED_DEMO_TEXT: 'Prepared data',
 }
 
 /** Sentence case of a code: REFER_FOR_FURTHER_REVIEW → "Refer for further review". */
@@ -31,5 +31,5 @@ export function statusLabel(s: string): string {
 
 // Exactly as backend/app/routers/documents.py METHOD_LABEL.
 export const METHOD_LABEL: Record<string, string> = {
-  EMBEDDED_TEXT: 'Embedded PDF text (not OCR)', GEMINI_VISION: 'Read by Gemini (AI, not OCR)', MANUAL: 'Keyed in by staff', PREPARED_DEMO_TEXT: 'Prepared demo data — not OCR',
+  EMBEDDED_TEXT: 'Embedded PDF text (not OCR)', GEMINI_VISION: 'Read by Gemini (AI, not OCR)', MANUAL: 'Keyed in by staff', PREPARED_DEMO_TEXT: 'Prepared data — not OCR',
 }

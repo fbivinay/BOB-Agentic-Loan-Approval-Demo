@@ -7,7 +7,7 @@
 | Read documents' text and propose field values, each with the page and the exact quote | Verify a document, or overwrite a value a person entered |
 | Find discrepancies with deterministic rules | Approve, decline or refer an application |
 | Assemble evidence and run the deterministic policy engine | Change a rule, a calculation, eligible terms or approved terms |
-| Retrieve policy passages from official sources, with citations | Activate a rule set, or mark a value `VERIFIED` |
+| Retrieve policy passages from official sources, with citations; summarise a policy proposal in one line | Activate a rule set, or mark a value `VERIFIED` (the deterministic auto-apply step does that, only when the golden cases pass) |
 | Recommend: `RECOMMENDED_FOR_APPROVAL`, `REFER_FOR_FURTHER_REVIEW`, `POTENTIALLY_INELIGIBLE` | Trigger a sanction, an email of its own accord, or a disbursement |
 | Explain the recommendation in plain words | Use a number the engine did not produce, or speak as the decider |
 | Extract facts from changed official documents and propose rule reviews | Decide that a change affects a rule (a human-maintained map does) |
@@ -28,10 +28,10 @@
   - A manager who processed a file cannot approve it. After approval, any staff member may record the customer's acceptance, complete the pre-disbursement checklist and release the disbursement (owner decision, 2026-12-02).
   - A Branch Manager takes over another reviewer's file only with a recorded reason.
 - **Policy changes:**
-  1. The monitor writes reports and proposals.
-  2. A Branch Manager drafts a candidate.
-  3. Golden cases run against it.
-  4. Activation needs a reason and passing tests.
+  1. The monitor writes reports and proposals; each gets a short AI summary (Gemini, or a plain before/after line).
+  2. A proposal is applied only if its figure is for everyone or exactly the group the rule covers, and no other open proposal gives a different figure for the same rule.
+  3. The system drafts a candidate with that one change and the golden cases run against it.
+  4. It is activated automatically (as SYSTEM, with a recorded reason) only if they pass; otherwise the proposal is closed as Not applied with the reason (owner decision, 2026-12-02).
   5. Applications in progress keep the rule set frozen at their intake.
 
 ## Fairness in the rules

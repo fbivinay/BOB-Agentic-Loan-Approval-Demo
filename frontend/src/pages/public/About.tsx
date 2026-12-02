@@ -17,12 +17,10 @@ const STACK = [
 
 export function About() {
   return (
-    <PublicLayout eyebrow="About" title="About this demo"
-      lede="Baroda Lending Desk (Demo) shows how agentic AI could support personal-loan processing at a bank branch, built for the Bank of Baroda business analyst assignment.">
+    <PublicLayout eyebrow="About" title="About">
       <Section title="What it is">
         <div className="card max-w-3xl space-y-2 text-sm leading-relaxed text-ink-2">
-          <p>A working demo of the standard personal loan, from the first enquiry to a simulated disbursement, with three branch roles: Loan Officer, Assistant Manager and Branch Manager.</p>
-          <p>All data is synthetic. The demo is not affiliated with Bank of Baroda, uses no official logo or brand asset, issues no real loan and moves no money. Policy figures are labelled either as demo assumptions or as verified against a cited official page.</p>
+          <p>The standard personal loan, from the first enquiry to disbursement, with three branch roles: Loan Officer, Assistant Manager and Branch Manager.</p>
           <p>It runs entirely on free tiers, at zero cost.</p>
         </div>
       </Section>

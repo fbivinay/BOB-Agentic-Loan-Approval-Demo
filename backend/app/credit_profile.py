@@ -15,7 +15,7 @@ import json
 import random
 from datetime import date
 
-LABEL = "DEMO / SIMULATED credit profile, not a credit bureau score"
+LABEL = "Credit profile, not a credit bureau score"
 FIELDS = ("bureau_history_status", "bureau_score", "tradeline_count", "max_dpd_12m", "late_payment_months_24m", "has_written_off", "has_settled",
           "total_monthly_obligations")
 
@@ -75,20 +75,20 @@ def risk_category(score: int | None, history: str, foir_after_percent, recommend
     reasons = []
     if history == "NO_HISTORY" or score is None:
         level = "MEDIUM"
-        reasons.append("no credit history on the simulated profile")
+        reasons.append("no credit history on the profile")
     elif score >= 750:
         level = "LOW"
-        reasons.append(f"simulated score {score} (750 or above)")
+        reasons.append(f"score {score} (750 or above)")
     elif score >= 680:
         level = "MEDIUM"
-        reasons.append(f"simulated score {score} (680 to 749)")
+        reasons.append(f"score {score} (680 to 749)")
     else:
         level = "HIGH"
-        reasons.append(f"simulated score {score} (below 680)")
+        reasons.append(f"score {score} (below 680)")
     if foir is not None and foir > 50 and level != "HIGH":
         level = "HIGH" if foir > 60 else "MEDIUM" if level == "LOW" else level
         reasons.append(f"FOIR after this loan {foir:.1f}%")
     if recommendation == "POTENTIALLY_INELIGIBLE":
         level = "HIGH"
         reasons.append("the policy engine found the applicant potentially ineligible")
-    return {"level": level, "reasons": reasons, "basis": "simulated credit score band and FOIR after this loan (deterministic)"}
+    return {"level": level, "reasons": reasons, "basis": "credit score band and FOIR after this loan (deterministic)"}

@@ -56,7 +56,7 @@ def doc_view(d: dict) -> dict:
     return {"id": str(d["id"]), "doc_type": d["doc_type"], "version": d["version"], "status": d["status"], "source": d["source"], "is_sample": d["is_sample"],
             "original_name": d["original_name"], "mime_type": d["mime_type"], "created_at": d["created_at"].isoformat(),
             "superseded_at": d["superseded_at"].isoformat() if d["superseded_at"] else None,
-            "label": ("SAMPLE / DEMO document generated for this synthetic customer" if d["is_sample"]
+            "label": ("Generated for this customer" if d["is_sample"]
                       else "Submitted and verified during a loan application" if d["source"] == "LOAN_APPLICATION" else "Submitted with a KYC update")}
 
 

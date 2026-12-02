@@ -19,7 +19,7 @@ from app.routers.applications import doc_view, load, load_doc
 from app.routers.enquiries import get_today
 
 router = APIRouter(tags=["documents"])
-METHOD_LABEL = {"EMBEDDED_TEXT": "Embedded PDF text (not OCR)", "GEMINI_VISION": "Read by Gemini (AI, not OCR)", "MANUAL": "Keyed in by staff", "PREPARED_DEMO_TEXT": "Prepared demo data — not OCR"}
+METHOD_LABEL = {"EMBEDDED_TEXT": "Embedded PDF text (not OCR)", "GEMINI_VISION": "Read by Gemini (AI, not OCR)", "MANUAL": "Keyed in by staff", "PREPARED_DEMO_TEXT": "Prepared data — not OCR"}
 
 
 class FieldValues(BaseModel):
@@ -65,7 +65,7 @@ def review(app_id: UUID, doc_id: UUID, staff: Staff = Depends(require_permission
     return {"document": doc_view(d) | {"text_method": d["text_method"], "text_method_label": METHOD_LABEL.get(d["text_method"]), "page_count": d["page_count"],
                                        "processing_note": d["processing_note"], "review_note": d["review_note"]},
             "expected_fields": {k: {"kind": kind, "description": desc} for k, (kind, desc) in docproc.FIELDS.get(d["doc_type"], {}).items()},
-            "fields": [f | {"updated_at": f["updated_at"].isoformat(), "source_label": "Prepared demo data — not OCR" if f["source"] == "PREPARED_DEMO_TEXT" else
+            "fields": [f | {"updated_at": f["updated_at"].isoformat(), "source_label": "Prepared data — not OCR" if f["source"] == "PREPARED_DEMO_TEXT" else
                             "AI suggestion, not yet verified" if f["source"] == "AI_EXTRACTED" else "Entered or confirmed by staff"} for f in fields],
             "pages": [{"page_no": p["page_no"], "text": p["text"], "method": p["extraction_method"], "engine": p["engine"]} for p in pages],
             "corrections": [c | {"corrected_by": str(c["corrected_by"]), "corrected_at": c["corrected_at"].isoformat()} for c in corrections]}

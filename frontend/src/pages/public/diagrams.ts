@@ -18,7 +18,7 @@ export const SYSTEM = `flowchart LR
   Staff --> FE -->|Supabase JWT| API
   API --> SB
   API -->|app identity, no ground truth| BQ
-  API -->|synthetic text, PANs redacted| GEM
+  API -->|text, PANs redacted| GEM
   API --> RS
   GHA -->|internal token| API
   API -->|allow-listed hosts only| SRC`
@@ -28,7 +28,7 @@ export const LIFECYCLE = `sequenceDiagram
   actor LO as Loan Officer
   participant SYS as System / agents
   actor REV as Assistant or Branch Manager
-  participant CUS as Customer (synthetic)
+  participant CUS as Customer
   LO->>LO: Enquiry: search the customer, indicative figures, missing documents
   LO->>SYS: Convert to an application, intake (KYC details, frozen checklist)
   LO->>SYS: Upload documents (private bucket, type checked)
@@ -42,15 +42,15 @@ export const LIFECYCLE = `sequenceDiagram
   SYS->>SYS: Sanction pack (letter, KFS, EMI schedule), SANCTIONED
   SYS-->>CUS: Approval email with the three PDFs (redirected to a test inbox)
   LO->>SYS: Customer acceptance, pre-disbursement checklist
-  REV->>SYS: Release (a different person): simulated disbursement
+  REV->>SYS: Release (anyone, once approved): disbursement
   SYS-->>CUS: Disbursement confirmation email`
 
 export const DOCUMENT_GRAPH = `flowchart LR
   U[Upload] --> T{Text method}
   T -->|born-digital PDF| E[EMBEDDED_TEXT]
-  T -->|degraded demo document| D[PREPARED_DEMO_TEXT<br/>never evidence]
+  T -->|degraded document| D[Prepared data<br/>never evidence]
   T -->|scan or photo| V[GEMINI_VISION: Gemini reads the image,<br/>page text + value + page + quote]
-  E --> R[Redact synthetic PANs] --> G[Gemini: fixed schema,<br/>value + page + quote]
+  E --> R[Redact PANs] --> G[Gemini: fixed schema,<br/>value + page + quote]
   G & V --> C[Check: quote on page,<br/>value in quote, normalise]
   C --> F[Fields: AI_EXTRACTED<br/>flagged ones need a person]
   F --> H[Loan Officer confirms or corrects<br/>verifies, resolves discrepancies, attests]`
@@ -69,6 +69,7 @@ export const MONITOR = `flowchart LR
   A --> B[Layer B: Gemini facts with quotes]
   B --> C[Layer C: human-maintained<br/>fact to rule map]
   C --> R[Change report + proposals]
-  R --> H[Branch Manager drafts a rule set]
+  R --> Q[Only for everyone or the matching group,<br/>no conflicting figures]
+  Q --> H[System drafts a rule set<br/>with the one change]
   H --> T[Golden cases run]
-  T --> X[Activation with a reason<br/>database refuses if tests failed]`
+  T --> X[Activated automatically if they pass<br/>otherwise Not applied]`

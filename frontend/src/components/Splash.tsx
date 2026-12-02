@@ -8,7 +8,6 @@ export function Splash() {
       <div className="splash__inner">
         <Mark className="size-12 rounded-xl" />
         <div className="splash__name">Baroda Lending Desk</div>
-        <div className="splash__sub">Demo · synthetic data</div>
         <div className="splash__tag">Enquiry · Documents · Assessment · Decision</div>
         <div className="splash__track">
           <span className="splash__fill" />

@@ -23,9 +23,6 @@ export function Logo({ compact = false }: { compact?: boolean }) {
       <Mark />
       <span className="flex flex-col leading-tight">
         <span className="text-[0.95rem] font-semibold tracking-tight text-ink">Baroda Lending Desk</span>
-        <span className="mt-0.5 w-fit rounded-full bg-brand-tint px-1.5 py-px font-mono text-[0.56rem] font-medium uppercase tracking-[0.12em] text-brand-deep">
-          Demo
-        </span>
       </span>
     </span>
   )

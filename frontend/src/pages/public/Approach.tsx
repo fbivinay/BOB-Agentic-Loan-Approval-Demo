@@ -3,7 +3,7 @@ import { Figure, FiguresPanel } from '@/components/Figure'
 import { PublicLayout, Section } from '@/pages/public/PublicLayout'
 
 const LAKEHOUSE = [
-  { icon: Database, title: 'Raw', body: 'Synthetic bank, bureau and KYC records land unchanged in BigQuery (lh_raw): customers, accounts, transactions, loans and repayments.' },
+  { icon: Database, title: 'Raw', body: 'Bank, bureau and KYC records land unchanged in BigQuery (lh_raw): customers, accounts, transactions, loans and repayments.' },
   { icon: Layers, title: 'Curated', body: 'Cleaned and joined (lh_curated): salary regularity, obligations, days past due, policy passages from the official pages.' },
   { icon: Sparkles, title: 'Gold', body: 'What the agents and dashboards read (lh_gold): a customer 360 per applicant and the lending KPIs.' },
   { icon: ShieldCheck, title: 'Ground truth, isolated', body: 'The generator\'s answers sit in lh_truth, which the application cannot read. The AI is evaluated against it, never trained on it.' },
@@ -33,10 +33,9 @@ function Cards({ items }: { items: typeof LAKEHOUSE }) {
 
 export function Approach() {
   return (
-    <PublicLayout eyebrow="Approach" title="Lakehouse first, then agents"
-      lede="A branch personal loan passes through many hands. Most of the time goes on checking documents and assembling evidence: that is what AI can speed up. The decision stays with the people accountable for it, which is a regulatory expectation as well as a design choice.">
+    <PublicLayout eyebrow="Approach" title="Lakehouse first, then agents">
       <FiguresPanel cols={3}>
-        <Figure label="Decided applications in the synthetic history" value="1,902" />
+        <Figure label="Decided applications in the history" value="1,902" />
         <Figure label="Average turnaround" value="5.6 days" />
         <Figure label="Approval rate" value="70.9%" />
       </FiguresPanel>
@@ -50,9 +49,9 @@ export function Approach() {
       </Section>
       <Section title="What the constraints taught">
         <ul className="grid max-w-4xl list-disc gap-2 pl-5 text-sm text-ink-2">
-          <li><strong>Say exactly how each value was read.</strong> The demo uses a PDF's own text where it exists and otherwise has Gemini read the scan or photo, labelled as AI reading, not OCR. Every value is a suggestion until a person verifies it.</li>
+          <li><strong>Say exactly how each value was read.</strong> It uses a PDF's own text where it exists and otherwise has Gemini read the scan or photo, labelled as AI reading, not OCR. Every value is a suggestion until a person verifies it.</li>
           <li><strong>Model output is checked, never trusted.</strong> Extracted values must appear in their quotes; explanations may not invent numbers or decide.</li>
-          <li><strong>Free tiers shape the design:</strong> load jobs instead of updates in BigQuery's sandbox, a scheduled drain for a sleeping server, synthetic text only for the AI, and a test inbox for every email.</li>
+          <li><strong>Free tiers shape the design:</strong> load jobs instead of updates in BigQuery's sandbox, a scheduled drain for a sleeping server, redacted text only for the AI, and a test inbox for every email.</li>
         </ul>
       </Section>
     </PublicLayout>

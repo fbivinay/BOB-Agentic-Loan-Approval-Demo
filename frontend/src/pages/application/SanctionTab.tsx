@@ -38,7 +38,7 @@ export function EmailCard({ appId, e, onDone }: { appId: string; e: EmailView; o
         </div>
         {e.can_resend && can(me, 'application.forward') && (
           <ReasonDialog trigger={<Button size="sm" variant="outline"><Send /> Resend</Button>} title="Send the email again"
-            description="Correct the applicant's email address if it was wrong. The demo still sends to the test inbox." label="Why is it being resent?" min={10} max={500}
+            description="Correct the applicant's email address if it was wrong." label="Why is it being resent?" min={10} max={500}
             extra={<Field label="Corrected applicant email (optional)" htmlFor="new-email"><Input id="new-email" type="email" value={email} onChange={(x) => setEmail(x.target.value)} /></Field>}
             confirmLabel="Resend"
             onConfirm={(reason) => run(() => api(`/applications/${appId}/emails/${e.id}/resend`, { body: { reason, email: email.trim() || null } }), { ok: 'Queued to send again', onDone })} />
@@ -46,7 +46,6 @@ export function EmailCard({ appId, e, onDone }: { appId: string; e: EmailView; o
       </div>
       <p className="text-sm">{e.subject}</p>
       <p className="text-xs text-muted-foreground">To {e.to_address} · {e.attachments} attachment{e.attachments === 1 ? '' : 's'} · {e.attempts} attempt{e.attempts === 1 ? '' : 's'}</p>
-      <Banner>{e.routing}</Banner>
       {e.last_error && <Banner tone="problem">{e.last_error}</Banner>}
       <Timeline items={e.events.map((x) => ({ at: x.at, title: statusLabel(x.event.replace(/^email\.|^poll\./, '').toUpperCase()), tone: tone(x.event.replace(/^email\./, '').toUpperCase()) }))} />
     </section>

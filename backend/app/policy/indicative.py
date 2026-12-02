@@ -14,8 +14,7 @@ from app.policy.engine import SALARIED, age_on
 from app.policy.ruleset import RuleSet
 
 D = Decimal
-DISCLAIMER = ("Indicative estimate, not a loan offer. Based on declared details and the bank's own records only; no credit bureau check has been made. "
-              "Demo parameters, not Bank of Baroda policy.")
+DISCLAIMER = ("Indicative estimate, not a loan offer. Based on declared details and the bank's own records only; no credit bureau check has been made.")
 
 
 @dataclass(frozen=True)

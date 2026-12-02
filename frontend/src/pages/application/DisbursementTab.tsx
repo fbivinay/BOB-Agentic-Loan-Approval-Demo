@@ -38,7 +38,6 @@ export function DisbursementTab({ app, reload }: TabProps) {
 
   return (
     <div className="space-y-5">
-      <Banner tone="watch" className="text-sm font-medium">{v.banner}</Banner>
       {f && (
         <FiguresPanel cols={4}>
           <Figure label="Approved amount" value={inr(f.approved_amount)} note={`${months(f.tenure_months)} · APR ${f.apr_percent}%`} />
@@ -101,7 +100,7 @@ export function DisbursementTab({ app, reload }: TabProps) {
         </section>
 
         <section className="card space-y-3">
-          <h2 className="section-head">3. Release (simulated)</h2>
+          <h2 className="section-head">3. Release</h2>
           {d?.released ? (
             <dl className="grid grid-cols-[8rem_1fr] gap-y-1 text-sm">
               <dt className="text-muted-foreground">Reference</dt><dd className="font-mono text-xs">{d.released.simulated_reference}</dd>
@@ -112,10 +111,9 @@ export function DisbursementTab({ app, reload }: TabProps) {
             </dl>
           ) : A.release ? (
             <ConfirmDialog trigger={<Button><Landmark /> Release</Button>} title="Release the disbursement"
-              body={<><p><strong>This is a simulated release. No money moves and no account is credited.</strong></p>
-                {f && <p>Net {inr(f.net_to_credit)} to the customer, first EMI {inr(f.emi)}.</p>}</>}
-              confirmLabel="Release (simulated)"
-              onConfirm={() => run(() => api(`/applications/${app.id}/disbursement/release`, { body: { expected_version: ver, confirm: true } }), { ok: 'Released (simulated)', onDone: done })} />
+              body={<>{f && <p>Net {inr(f.net_to_credit)} to the customer, first EMI {inr(f.emi)}.</p>}</>}
+              confirmLabel="Release"
+              onConfirm={() => run(() => api(`/applications/${app.id}/disbursement/release`, { body: { expected_version: ver, confirm: true } }), { ok: 'Released', onDone: done })} />
           ) : d?.status === 'CHECKLIST_COMPLETE' ? (
             <p className="text-sm text-muted-foreground">Your role cannot release disbursements.</p>
           ) : <p className="text-sm text-muted-foreground">Available once the checklist is complete.</p>}

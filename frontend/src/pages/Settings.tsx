@@ -9,9 +9,9 @@ const DESCRIPTION: Record<string, string> = {
   'document.verify': 'Verify documents, correct extractions, resolve discrepancies, attest', 'application.forward': 'Forward a completed application for review',
   'assessment.view': 'View the AI assessment', 'audit.view': 'View the audit trail', 'decision.make': 'Approve or decline an application',
   'application.takeover': 'Take over an application from another reviewer', 'application.refer': 'Refer an application for reconsideration',
-  'terms.adjust': 'Adjust loan terms within demo limits, with a recorded reason', 'policy.view': 'Read the policy knowledge base',
+  'terms.adjust': 'Adjust loan terms with a recorded reason', 'policy.view': 'Read the policy knowledge base',
   'policy.activate': 'Activate a policy rule set', 'disbursement.track': 'Track disbursement and record customer acceptance',
-  'disbursement.release': 'Release a simulated disbursement', 'disbursement.view': 'View disbursement status', 'analytics.view': 'View analytics',
+  'disbursement.release': 'Release a disbursement', 'disbursement.view': 'View disbursement status', 'analytics.view': 'View analytics',
   'system.view': 'View system status',
 }
 const CONFIGURABLE = ['disbursement.track', 'disbursement.release', 'policy.activate']
@@ -38,7 +38,7 @@ export function Settings() {
           <ul className="space-y-1.5 text-sm">{fixed.map((p) => <li key={p} className="flex items-start gap-2"><Pill>{p}</Pill>{DESCRIPTION[p] ?? p}</li>)}</ul>
         </section>
         <section className="card space-y-2">
-          <h2 className="section-head">Demo permissions</h2>
+          <h2 className="section-head">Permissions</h2>
           {demo.length === 0 ? <p className="text-sm text-muted-foreground">None for this role.</p>
             : <ul className="space-y-1.5 text-sm">{demo.map((p) => <li key={p} className="flex items-start gap-2"><Pill tone="watch">{p}</Pill>{DESCRIPTION[p] ?? p}</li>)}</ul>}
         </section>

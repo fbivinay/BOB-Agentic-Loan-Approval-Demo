@@ -186,7 +186,7 @@ def build_graph(conn, deps, start: str = "load_application"):
             credit, matched_by = deps.lakehouse.credit_record(customer_id=app["customer_id"]), "customer ID"
         else:
             credit, matched_by = deps.lakehouse.credit_record(pan=app["pan"]) if app["pan"] else None, "PAN and date of birth"
-        lookup = {"found": credit is not None, "matched_by": matched_by, "source": "lh_gold.customer_360 (synthetic bank, bureau and mock KYC data)"}
+        lookup = {"found": credit is not None, "matched_by": matched_by, "source": "lh_gold.customer_360 (bank, bureau and KYC data)"}
         if credit is not None and str(credit["date_of_birth"]) != str(app["date_of_birth"]):
             lookup.update(found=False, note="a record with this PAN exists but the date of birth differs; bureau data not used, identity referred")
             credit = {"pan_status": "DOB_MISMATCH"}

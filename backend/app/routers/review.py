@@ -37,7 +37,7 @@ from app.routers.enquiries import in_period
 
 router = APIRouter(tags=["review"])
 REVIEW_STATUSES = ("FORWARDED", "UNDER_REVIEW", "RECONSIDERATION")
-DEMO_LABEL = "Demo limits (DEMO_ASSUMPTION), not Bank of Baroda's authorization structure or policy."
+DEMO_LABEL = ""
 
 
 class Versioned(BaseModel):

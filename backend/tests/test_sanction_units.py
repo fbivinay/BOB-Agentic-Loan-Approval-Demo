@@ -38,7 +38,7 @@ def data(name="Kavya Sharma"):
             "approver": {"name": "Anita Rao", "role": "Assistant Manager", "decided_at": TODAY},
             "terms": {"amount": D(400000), "rate_bp": 1150, "tenure_months": 36},
             "figures": finance.kfs_figures(D(400000), 1150, 36, first, fee_percent_bp=100, fee_min=1000, fee_max=10000, gst_percent=18),
-            "schedule": finance.schedule(D(400000), 1150, 36, first), "policy": "baroda_personal_loan v1 (test)",
+            "schedule": finance.schedule(D(400000), 1150, 36, first), "policy": "baroda_personal_loan #1 (test)",
             "charges": {"processing_bp": 100, "processing_min": 1000, "processing_max": 10000, "gst_percent": 18, "penal_percent_pa": 2, "prepayment_percent": 0,
                         "cooling_off_days": 3}}
 

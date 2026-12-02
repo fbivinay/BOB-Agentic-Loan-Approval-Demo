@@ -12,7 +12,7 @@
   POST /policy/rule-sets/{id}/activate          Branch Manager: with a reason; the database refuses unless the golden cases passed.
                                                 In-flight applications keep the version frozen at their intake.
 
-Policy activation by the Branch Manager is a configurable demo permission, not Bank of Baroda's authorization structure. Nothing here
+Policy activation by the Branch Manager is a configurable permission, not Bank of Baroda's authorization structure. Nothing here
 changes a rule without these human steps, and the monitor itself can only write reports and proposals.
 """
 
@@ -27,7 +27,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app import jobs, monitor
+from app import jobs, monitor, policy_auto
 from app.auth import Staff, require_permission
 from app.config import settings
 from app.db import get_conn, staff_tx
@@ -35,7 +35,7 @@ from app.policy import golden, ruleset
 
 router = APIRouter(tags=["policy"])
 SCHEME = "baroda_personal_loan"
-PERMISSION_LABEL = "Policy activation by the Branch Manager is a configurable demo permission, not Bank of Baroda's authorization structure."
+PERMISSION_LABEL = "Policy activation by the Branch Manager is a configurable permission, not Bank of Baroda's authorization structure."
 
 
 class Review(BaseModel):
@@ -260,3 +260,43 @@ def activate(rule_set_id: UUID, body: Activate, staff: Staff = Depends(require_p
         conn.execute("UPDATE policy_change_proposals SET status = 'ACTIVATED', decided_by = %s WHERE drafted_rule_set_id = %s AND status = 'DRAFTED'",
                      (staff.user_id, rule_set_id))
     return {"status": "ACTIVE", "version": r["version"], "note": "New applications use this version from their intake; in-flight applications keep theirs."}
+
+
+# ---------------------------------------------------------------- public policy page (no sign-in): what the monitor found and what changed
+_public_cache: dict = {}
+STATUS_LABEL = {"ACTIVATED": "Applied", "NOT_APPLIED": "Not applied", "OPEN": "Pending", "DRAFTED": "Pending", "REJECTED": "Not applied"}
+
+
+def _public_status(p: dict) -> str:
+    note = p["apply_note"] or ""
+    return "Reversed" if note.startswith("Reversed") else "No change needed" if note.startswith("the rules already match") else STATUS_LABEL.get(p["status"], p["status"])
+
+
+@router.get("/public/policy/updates")
+def public_updates(conn=Depends(get_conn)):
+    # only real differences: a proposal that confirms the value we already use is not listed
+    rows = conn.execute("SELECT p.*, r.title, r.publisher, r.publication_date, r.from_version FROM policy_change_proposals p "
+                        "JOIN policy_change_reports r ON r.id = p.report_id WHERE p.kind = 'RULE_CHANGE' ORDER BY p.created_at DESC LIMIT 200").fetchall()
+    return {"updates": [{"id": str(p["id"]), "date": p["created_at"].isoformat(), "summary": p["summary"] or policy_auto.plain(p),
+                         "before": p["current_value"], "after": (p["official_value"] or {}).get("printed") or (p["official_value"] or {}).get("number"),
+                         "applies_to": p["evidence"].get("condition"), "status": _public_status(p),
+                         "note": p["apply_note"] or p["decision_note"], "source": p["publisher"], "url": p["evidence"].get("url"),
+                         "published": None if p["publication_date"] == "unknown" else p["publication_date"], "first_reading": p["from_version"] is None}
+                        for p in rows]}
+
+
+@router.get("/public/policy/sources")
+def public_sources():
+    """The knowledge base's official sources, newest first. Cached for ten minutes: the page is public and each read queries BigQuery."""
+    import time
+
+    from app.config import settings
+    from app.lakehouse import _run
+
+    if _public_cache.get("at", 0) > time.time() - 600:
+        return _public_cache["data"]
+    rows = _run(f"SELECT source_id, ANY_VALUE(publisher) AS publisher, ANY_VALUE(title) AS title, ANY_VALUE(url) AS url, "
+                f"MAX(fetched_at) AS fetched_at FROM `{settings.gcp_project}.lh_curated.policy_chunks` GROUP BY source_id ORDER BY fetched_at DESC", {})
+    data = {"sources": [{**r, "fetched_at": str(r["fetched_at"])} for r in rows]}
+    _public_cache.update(at=time.time(), data=data)
+    return data

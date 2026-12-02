@@ -17,6 +17,7 @@ const FEATURES = [
 export const PUBLIC_LINKS = [
   { to: '/approach', label: 'Approach' },
   { to: '/architecture', label: 'Architecture' },
+  { to: '/policy', label: 'Policy' },
   { to: '/about', label: 'About' },
   { to: '/faq', label: 'FAQ' },
   { to: '/contact', label: 'Contact' },

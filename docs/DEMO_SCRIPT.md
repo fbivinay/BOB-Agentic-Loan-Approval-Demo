@@ -49,4 +49,4 @@ Sign-ins are the three one-click demo accounts: Loan Officer, Assistant Manager,
 | 1:30–2:30 | The assessment: rule results, a thin-file or new-to-credit case where the score is skipped and not failed, policy citations, the explanation. |
 | 2:30–3:30 | Assistant Manager: claim, approve exact terms, then the sanction letter, KFS (APR) and email. Show an override attempt without a reason being refused. |
 | 3:30–4:15 | Simulated disbursement after approval, and the confirmation email. |
-| 4:15–5:00 | Branch Manager: a policy monitor finding from the real Bank of Baroda page, draft, golden cases, activation. Analytics. Close on "AI recommends, humans decide, everything is audited". |
+| 4:15–5:00 | The public Policy page: a monitor finding from the real Bank of Baroda page, applied automatically because the golden cases passed. Analytics. Close on "AI recommends, humans decide, everything is audited". |

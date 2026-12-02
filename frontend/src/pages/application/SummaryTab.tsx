@@ -109,7 +109,6 @@ export function SummaryTab({ app, reload }: TabProps) {
             <Row k="EMIs to other lenders" v={inr(app.declared.other_lender_emi)} />
             <Row k="Credit history" v={app.declared.credit_history ? CREDIT_HISTORY[app.declared.credit_history] : null} />
             <Row k="Intake completed" v={app.intake.completed ? dateTimeIN(app.intake.completed_at) : 'Not yet'} />
-            <Row k="Policy version" v={app.checklist.policy && <span className="font-mono text-xs">{app.checklist.policy}</span>} />
           </dl>
           <h3 className="pt-2 text-sm font-medium">Terms</h3>
           <ul className="space-y-1 text-sm">
@@ -140,13 +139,13 @@ export function SummaryTab({ app, reload }: TabProps) {
         ) : (
           <>
             <p className="text-xs text-muted-foreground">
-              Version {app.kyc.version}{app.kyc.verified_on && ` · verified ${dateIN(app.kyc.verified_on)}`} · {app.kyc.reused ? 'reused' : 'not current: PAN and address proof needed'}
+              {app.kyc.verified_on && `Verified ${dateIN(app.kyc.verified_on)} · `}{app.kyc.reused ? 'Reused' : 'Not current: PAN and address proof needed'}
             </p>
             <ul className="flex flex-wrap gap-2">
               {app.kyc.documents.map((d) => (
                 <li key={d.id}>
                   <Button variant="outline" size="sm" onClick={() => openSigned(`/kyc/${app.kyc!.profile_id}/documents/${d.id}/url`)}>
-                    <FileText /> {statusLabel(d.doc_type)} v{d.version}{d.is_sample && <span className="text-[0.62rem] text-watch">SAMPLE</span>}
+                    <FileText /> {statusLabel(d.doc_type)}
                   </Button>
                 </li>
               ))}

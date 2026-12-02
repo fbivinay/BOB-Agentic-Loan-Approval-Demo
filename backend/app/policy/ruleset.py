@@ -59,7 +59,7 @@ class RuleSet:
 
     @property
     def identity(self) -> str:
-        return f"{self.scheme} v{self.version} ({self.sha256[:12]})"
+        return f"{self.scheme} #{self.version} ({self.sha256[:12]})"
 
     def param(self, name: str, segment: str) -> Param:
         if segment not in SEGMENTS:

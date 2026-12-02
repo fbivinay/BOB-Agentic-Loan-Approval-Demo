@@ -39,7 +39,6 @@ function List() {
   return (
     <div className="space-y-6">
       <PageHead eyebrow="After sanction" title="Disbursements" />
-      <Banner tone="watch">Simulated: no money moves.</Banner>
       <FiguresPanel cols={2}>
         <Figure label="Awaiting acceptance, checklist or release" value={n('SANCTIONED')} onClick={() => setFilter('SANCTIONED')} active={filter === 'SANCTIONED'} />
         <Figure label="Disbursed" value={n('DISBURSED')} tone="good" onClick={() => setFilter('DISBURSED')} active={filter === 'DISBURSED'} />

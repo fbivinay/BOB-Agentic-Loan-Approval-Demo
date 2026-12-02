@@ -11,9 +11,9 @@ test('percentToBp rounds to whole basis points', () => {
 
 const limits = { 'terms.rate_min_bp': '1050', 'terms.rate_max_bp': '1900', 'terms.tenure_min_months': '12', 'terms.tenure_max_months': '60' }
 
-test('checkTerms shows the demo limits before sending', () => {
+test('checkTerms shows the limits before sending', () => {
   assert.equal(checkTerms({ amount: '250000', rate: '12', tenure: '36' }, limits), null)
   assert.equal(checkTerms({ amount: '0', rate: '12', tenure: '36' }, limits), 'Enter an amount above zero.')
-  assert.equal(checkTerms({ amount: '250000', rate: '9.99', tenure: '36' }, limits), 'The rate must be between 10.50% and 19.00% (demo limits).')
-  assert.equal(checkTerms({ amount: '250000', rate: '12', tenure: '72' }, limits), 'The tenure must be between 12 and 60 months (demo limits).')
+  assert.equal(checkTerms({ amount: '250000', rate: '9.99', tenure: '36' }, limits), 'The rate must be between 10.50% and 19.00%.')
+  assert.equal(checkTerms({ amount: '250000', rate: '12', tenure: '72' }, limits), 'The tenure must be between 12 and 60 months.')
 })

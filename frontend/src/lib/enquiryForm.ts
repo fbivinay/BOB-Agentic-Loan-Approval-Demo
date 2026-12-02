@@ -23,7 +23,7 @@ export function checkApplicant(a: ApplicantInput, today: string): string | null 
   if (a.date_of_birth >= today) return 'Date of birth must be in the past.'
   if (!/^[6-9]\d{9}$/.test(a.mobile)) return 'Mobile: 10 digits starting with 6, 7, 8 or 9.'
   if (a.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a.email)) return 'Email: enter a valid address, or leave it empty.'
-  if (a.pan && !/^SYNP\d{7}[A-Z]$/.test(a.pan)) return 'PAN: this demo accepts synthetic PANs only (SYNP followed by 7 digits and a letter).'
+  if (a.pan && !/^SYNP\d{7}[A-Z]$/.test(a.pan)) return 'PAN: SYNP followed by 7 digits and a letter.'
   if (!a.employment_type) return 'Choose the employment type.'
   if (!(Number(a.declared_net_income) > 0)) return 'Enter the declared monthly net income.'
   return null

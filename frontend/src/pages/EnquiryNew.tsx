@@ -116,7 +116,7 @@ function NewEnquiry() {
           ) : (
             <>
               <form className="flex gap-2" onSubmit={search}>
-                <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Customer ID (BOB-C0001), mobile, synthetic PAN, account (ACC-000001) or name" />
+                <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Customer ID (BOB-C0001), mobile, PAN, account (ACC-000001) or name" />
                 <Button type="submit" disabled={q.trim().length < 3 || searching}>{searching ? <Loader2 className="animate-spin" /> : <Search />} Search</Button>
               </form>
               {searchError && <Banner tone="problem">{searchError}</Banner>}
@@ -149,7 +149,7 @@ function NewEnquiry() {
             </Field>
             <Field label="Mobile" htmlFor="mobile"><Input id="mobile" inputMode="numeric" maxLength={10} value={person.mobile} onChange={setP('mobile')} placeholder="98765 01234" /></Field>
             <Field label="Email (optional)" htmlFor="email"><Input id="email" type="email" value={person.email} onChange={setP('email')} /></Field>
-            <Field label="Synthetic PAN (optional)" htmlFor="pan">
+            <Field label="PAN (optional)" htmlFor="pan">
               <Input id="pan" value={person.pan} onChange={(e) => setPerson({ ...person, pan: e.target.value.toUpperCase() })} placeholder="SYNP1234567A" />
             </Field>
             <Field label="Residency" htmlFor="residency">

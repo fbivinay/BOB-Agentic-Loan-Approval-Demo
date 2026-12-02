@@ -140,7 +140,7 @@ def overview(run=None, now: float | None = None) -> dict:
         "portfolio": {"loans": sum(r["loans"] for r in data["portfolio"]), "outstanding": sum(r["outstanding"] or 0 for r in data["portfolio"] if r["status"] != "CLOSED")},
     }
     result = {"headline": headline, **data, "as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-              "labels": {"historical": "Synthetic history from the data generator (2024-2026), not real Bank of Baroda data",
-                         "live": "Decisions and simulated disbursements made in this demo", "data": "All data is synthetic."}}
+              "labels": {"historical": "History from the data generator (2024-2026), not real Bank of Baroda data",
+                         "live": "Decisions and disbursements made in this app", "data": ""}}
     _cache.update(at=now, data=result)
     return result

@@ -294,7 +294,7 @@ def save_document(conn, storage, staff: Staff, app_id: UUID, requirement: str, d
             # duplicate or failed upload uses up nothing. A per-account limit sits under the global one.
             for service, cap in (("upload", settings.upload_daily_cap), (f"upload:staff:{staff.user_id}", settings.upload_daily_cap_per_staff)):
                 if not conn.execute("SELECT take_budget(%s, %s) AS ok", (service, cap)).fetchone()["ok"]:
-                    raise HTTPException(429, f"The demo's daily upload limit ({cap}{' for this account' if ':' in service else ''}) has been reached; "
+                    raise HTTPException(429, f"The daily upload limit ({cap}{' for this account' if ':' in service else ''}) has been reached; "
                                              "try again tomorrow (IST)")
             conn.execute("INSERT INTO documents (id, application_id, requirement, doc_type, storage_path, original_name, mime_type, size_bytes, sha256, uploaded_by) "
                          "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", (doc_id, app_id, requirement, doc_type, path, name, mime, len(data), sha, staff.user_id))

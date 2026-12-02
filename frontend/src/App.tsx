@@ -28,13 +28,12 @@ const ReviewQueue = page(() => import('@/pages/ReviewQueue'), 'ReviewQueue')
 const Kyc = page(() => import('@/pages/Kyc'), 'Kyc')
 const KycDetail = page(() => import('@/pages/KycDetail'), 'KycDetail')
 const Disbursements = page(() => import('@/pages/Disbursements'), 'Disbursements')
-const Policy = page(() => import('@/pages/Policy'), 'Policy')
-const ReportDetail = page(() => import('@/pages/policy/ReportDetail'), 'ReportDetail')
 const Analytics = page(() => import('@/pages/Analytics'), 'Analytics')
 const System = page(() => import('@/pages/System'), 'System')
 const Settings = page(() => import('@/pages/Settings'), 'Settings')
 const Approach = page(() => import('@/pages/public/Approach'), 'Approach')
 const Architecture = page(() => import('@/pages/public/Architecture'), 'Architecture')
+const PolicyUpdates = page(() => import('@/pages/public/PolicyUpdates'), 'PolicyUpdates')
 const About = page(() => import('@/pages/public/About'), 'About')
 const Faq = page(() => import('@/pages/public/Faq'), 'Faq')
 const Contact = page(() => import('@/pages/public/Contact'), 'Contact')
@@ -50,6 +49,7 @@ export default function App() {
             <Route path="/sign-in" element={<SignIn />} />
             <Route path="/approach" element={<Approach />} />
             <Route path="/architecture" element={<Architecture />} />
+            <Route path="/policy" element={<PolicyUpdates />} />
             <Route path="/about" element={<About />} />
             <Route path="/faq" element={<Faq />} />
             <Route path="/contact" element={<Contact />} />
@@ -65,8 +65,6 @@ export default function App() {
                 <Route path="/kyc" element={<Kyc />} />
                 <Route path="/kyc/:id" element={<KycDetail />} />
                 <Route path="/disbursements" element={<Disbursements />} />
-                <Route path="/policy/reports/:id" element={<ReportDetail />} />
-                <Route path="/policy/:tab?" element={<Policy />} />
                 <Route path="/analytics" element={<Analytics />} />
                 <Route path="/system" element={<System />} />
                 <Route path="/settings" element={<Settings />} />

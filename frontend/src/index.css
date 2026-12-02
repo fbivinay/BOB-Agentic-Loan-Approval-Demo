@@ -694,6 +694,11 @@ main > * > :nth-child(n + 3) { animation-delay: calc(var(--enter-at) + 80ms); }
   translate: 0 var(--lift-press-y);
   transition-duration: var(--t-fast);
 }
+/* A card you type into stays still: growing under the pointer while filling details is distracting. */
+.card:has(input, textarea, select, [role="combobox"]):is(:hover, :active) {
+  scale: 1;
+  translate: none;
+}
 
 /* --------------------------------------------------------- loading cover -- */
 /* Pure CSS, from first paint: the bar fills slowly and evenly over 2.1 s, the percentage counts with it,

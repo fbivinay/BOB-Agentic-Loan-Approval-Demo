@@ -31,8 +31,8 @@ from app.routers.applications import load
 from app.routers.enquiries import get_today
 
 router = APIRouter(tags=["disbursement"])
-BANNER = "SIMULATED DISBURSEMENT - no money moves and no real account is credited. Demo of the workflow only."
-PERMISSION_LABEL = "Demo permission, not Bank of Baroda's actual authorization structure."
+BANNER = ""
+PERMISSION_LABEL = ""
 ITEMS = {"kfs_acknowledged": "Customer signed the KFS acknowledgement", "loan_agreement_executed": "Loan agreement executed, with the KFS as its summary box",
          "repayment_mandate_registered": "Repayment mandate (NACH / standing instruction) registered for the EMI",
          "original_kyc_verified": "Original KYC documents verified at the branch"}
@@ -172,8 +172,8 @@ def release(app_id: UUID, body: Release, background: BackgroundTasks, staff: Sta
                          "net_amount = %s WHERE id = %s RETURNING *",
                          (staff.user_id, _reference(), _loan_account(), first_emi, pd["figures"]["net_disbursed"], d["id"])).fetchone()
         conn.execute("SELECT app_transition(%s, 'DISBURSED', %s, 'STAFF', %s, %s)",
-                     (app_id, body.expected_version, staff.user_id, f"Simulated disbursement {r['simulated_reference']} released"))
-        outbox.queue(conn, app_id, "DISBURSEMENT_CONFIRMATION", f"Your personal loan is disbursed (simulated) - {a['reference']} (demo)", [], deps.email_redirect_to)
+                     (app_id, body.expected_version, staff.user_id, f"Disbursement {r['simulated_reference']} released"))
+        outbox.queue(conn, app_id, "DISBURSEMENT_CONFIRMATION", f"Your personal loan is disbursed - {a['reference']}", [], deps.email_redirect_to)
     if deps.kick:
         background.add_task(jobs.drain, deps, 3)
     return {"status": "DISBURSED", "banner": BANNER, "simulated_reference": r["simulated_reference"], "loan_account_number": r["loan_account_number"],

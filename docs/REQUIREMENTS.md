@@ -54,7 +54,7 @@ Product: the standard Baroda Personal Loan, demo only. Every figure is a `DEMO_A
    - The database checks the band, the range and the cap.
    - With no eligible amount, the cap is the requested amount.
 3. *As a Branch Manager, I refer an application for reconsideration with a note.* It returns to the queue for any reviewer.
-4. *As a Branch Manager, I review policy change reports and proposals, draft a candidate rule set, see the golden-case results, and activate it with a reason.*
+4. *As anyone, I open the public Policy page and see the official sources and each proposal in one line (before and after), and whether it was applied automatically, not applied, or reversed, newest first.*
    - The database refuses activation if the tests failed.
    - In-flight applications keep their version.
 
@@ -79,7 +79,7 @@ Product: the standard Baroda Personal Loan, demo only. Every figure is a `DEMO_A
 | `disbursement.release` | ✔ | ✔ | ✔ | CONFIGURABLE |
 | `disbursement.view` | ✔ | ✔ | ✔ | FIXED |
 | `policy.view` | ✔ | ✔ | ✔ | FIXED |
-| `policy.activate` (review reports, draft and activate rule sets) | | | ✔ | CONFIGURABLE |
+| `policy.activate` (kept for the API; the app no longer uses it: rule changes apply automatically, see RESPONSIBLE_AI.md) | | | ✔ | CONFIGURABLE |
 | `analytics.view` | | ✔ | ✔ | FIXED |
 | `system.view` (health, analytics sync and retry) | | ✔ | ✔ | FIXED |
 | `audit.view` | ✔ | ✔ | ✔ | FIXED |

@@ -142,5 +142,5 @@ def kfs_figures(principal, rate_bp: int, months: int, first_due: date, *, fee_pe
         "effective_annual_rate_percent": (((1 + m) ** 12 - 1) * 100).quantize(PAISE, ROUND_HALF_UP),
         "apr_convention": "IRR of net amount received against the instalments paid, monthly rate x 12 (nominal annualised)",
         "first_instalment_date": sched[0].due_date, "last_instalment_date": sched[-1].due_date,
-        "disclaimer": "Illustrative figures computed from demo parameters. Not a loan offer and not Bank of Baroda's actual terms.",
+        "disclaimer": "Illustrative figures. Not a loan offer and not Bank of Baroda's actual terms.",
     }

@@ -45,7 +45,7 @@ function Detail() {
   return (
     <div className="space-y-6">
       <PageHead eyebrow={k.customer_id ? `KYC record · ${k.customer_id}` : 'KYC record · new to bank'} title={k.full_name}
-        lede={`Version ${k.version} · ${SOURCE[k.source] ?? k.source}${k.verified_on ? ` · verified ${dateIN(k.verified_on)}` : ''}`} />
+        lede={`${SOURCE[k.source] ?? k.source}${k.verified_on ? ` · verified ${dateIN(k.verified_on)}` : ''}`} />
       <div className="flex flex-wrap items-center gap-2">
         <StatusPill status={k.kyc_status} />
         {k.is_current ? <Pill tone="good">Reused for new loans</Pill> : <Pill tone="watch">Needs updating before a loan</Pill>}
@@ -65,7 +65,7 @@ function Detail() {
         </section>
         <section className="card space-y-3">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2"><h2 className="section-head">Credit profile</h2><Pill tone="watch">DEMO / SIMULATED</Pill></div>
+            <div className="flex items-center gap-2"><h2 className="section-head">Credit profile</h2></div>
             <Button variant="outline" size="sm" onClick={() => run(async () => { const r = await api<CreditProfile>('/credit-profile', { body: { pan: k.pan } }); setCredit(r); return r }, { ok: 'Credit profile checked' })}>
               <Gauge /> {cp ? 'Check again' : 'Check credit profile'}
             </Button>
@@ -74,10 +74,9 @@ function Detail() {
             <>
               <p className="text-3xl font-semibold tabular">{cp.score ?? 'No score'}</p>
               <p className="text-xs text-muted-foreground">
-                {statusLabel(cp.history_status)} history · {cp.source === 'SYNTHETIC_BUREAU' ? 'from the synthetic bureau record' : 'simulated from the PAN'}
+                {statusLabel(cp.history_status)} history
                 {' '}· generated {dateTimeIN(cp.generated_at)} · valid until {dateIN(cp.valid_until)}
               </p>
-              <p className="text-xs text-muted-foreground">{cp.label}</p>
             </>
           ) : <p className="text-sm text-muted-foreground">Not checked this month yet.</p>}
         </section>
@@ -96,7 +95,7 @@ function Detail() {
 
       <section className="card space-y-3">
         <h2 className="section-head">Version history</h2>
-        <Timeline items={k.history.map((h) => ({ at: h.at, title: `Version ${h.version} · ${SOURCE[h.source] ?? h.source}`,
+        <Timeline items={k.history.map((h) => ({ at: h.at, title: `${SOURCE[h.source] ?? h.source}`,
           note: `${h.reason}${h.changed_fields.length ? ` · changed: ${h.changed_fields.join(', ')}` : ''}${h.by ? ` · by ${h.by}` : ''}` }))} />
       </section>
     </div>
@@ -110,9 +109,9 @@ function DocList({ docs, profileId }: { docs: KycProfile['documents']; profileId
       {docs.map((d) => (
         <li key={d.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
           <div className="space-y-0.5">
-            <p className="flex items-center gap-2 text-sm font-medium">{statusLabel(d.doc_type)} · v{d.version} {d.is_sample && <Pill tone="watch">SAMPLE / DEMO</Pill>}
+            <p className="flex items-center gap-2 text-sm font-medium">{statusLabel(d.doc_type)}
               <StatusPill status={d.status} /></p>
-            <p className="text-xs text-muted-foreground">{d.label} · {SOURCE[d.source] ?? d.source} · {dateTimeIN(d.created_at)}</p>
+            <p className="text-xs text-muted-foreground">{!d.is_sample && `${d.label} · `}{SOURCE[d.source] ?? d.source} · {dateTimeIN(d.created_at)}</p>
           </div>
           <Button variant="outline" size="sm" onClick={() => openSigned(`/kyc/${profileId}/documents/${d.id}/url`)}><FileText /> View or download</Button>
         </li>

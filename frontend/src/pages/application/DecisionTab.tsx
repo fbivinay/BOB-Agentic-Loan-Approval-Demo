@@ -37,7 +37,7 @@ function AdjustTerms({ r, onDone }: { r: ReviewView; onDone: () => void }) {
   const problem = checkTerms(t, r.terms.limits)
   return (
     <ReasonDialog trigger={<Button variant="outline"><SlidersHorizontal /> Adjust terms</Button>} title="Adjust the terms"
-      description={r.terms.label} label="Why are the terms being changed?" min={10} confirmLabel="Save new terms"
+      label="Why are the terms being changed?" min={10} confirmLabel="Save new terms"
       extra={
         <div className="space-y-2">
           <div className="grid grid-cols-3 gap-3">

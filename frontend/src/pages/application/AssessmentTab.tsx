@@ -27,7 +27,7 @@ function Cite({ c }: { c: Citation }) {
         {c.title}{c.section && ` · ${c.section}`} <ExternalLink className="size-3" />
       </a>
       <p className="text-[0.7rem] leading-relaxed [overflow-wrap:anywhere] text-ink-2">{c.quote.length > 320 ? `${c.quote.slice(0, 320)}…` : c.quote}</p>
-      <p className="text-[0.62rem] text-muted-foreground">{c.publisher} · version {c.version} · fetched {dateTimeIN(c.fetched_at.replace(' ', 'T'))}</p>
+      <p className="text-[0.62rem] text-muted-foreground">{c.publisher} · fetched {dateTimeIN(c.fetched_at.replace(' ', 'T'))}</p>
     </li>
   )
 }
@@ -107,11 +107,10 @@ export function AssessmentTab({ app, reload }: TabProps) {
             <section className="card space-y-2">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="section-head">Credit profile</h2>
-                <Pill tone="watch">DEMO / SIMULATED</Pill>
               </div>
               <p className="text-2xl font-semibold tabular">{o.credit_profile.score ?? 'No score'}</p>
               <p className="text-xs text-muted-foreground">
-                {statusLabel(o.credit_profile.history_status)} credit history · {o.credit_profile.source === 'SYNTHETIC_BUREAU' ? 'from the synthetic bureau record' : 'simulated from the PAN'}
+                {statusLabel(o.credit_profile.history_status)} credit history
                 {' '}· valid {o.credit_profile.period_start} to {o.credit_profile.valid_until}
               </p>
             </section>
@@ -138,7 +137,7 @@ export function AssessmentTab({ app, reload }: TabProps) {
                 <td className="whitespace-normal!"><span className="font-mono text-[0.65rem] text-muted-foreground">{r.id}</span> {r.title}</td>
                 <td><StatusPill status={r.status} /></td>
                 <td className="whitespace-normal! text-ink-2">{r.message}</td>
-                <td><Pill tone={r.confidence === 'VERIFIED' ? 'good' : 'neutral'}>{r.confidence}</Pill></td>
+                <td><Pill tone={r.confidence === 'VERIFIED' ? 'good' : 'neutral'}>{statusLabel(r.confidence)}</Pill></td>
               </tr>
             ))}
           </tbody>

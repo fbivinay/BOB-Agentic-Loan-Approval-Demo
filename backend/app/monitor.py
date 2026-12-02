@@ -13,8 +13,8 @@ For each watched source, and for new lending-related items in the RBI notificati
   Layer C     does it affect a rule? An explicit, human-maintained fact -> parameter map (policy/fact_rule_map.yaml) compares each fact with the
               ACTIVE rule set. Gemini plays no part here.
 
-Classifications: DOC_ONLY, FACT_CHANGED_NO_RULE_IMPACT, RULE_IMPACT, COMPLIANCE_ITEM, VERIFICATION_CANDIDATE. Reports and proposals are
-written automatically; a rule never is. A person reviews proposals, drafts a rule set, the golden cases run, and they activate it.
+Classifications: DOC_ONLY, FACT_CHANGED_NO_RULE_IMPACT, RULE_IMPACT, COMPLIANCE_ITEM, VERIFICATION_CANDIDATE. After the sources, each new
+proposal is summarised and applied by policy_auto: a rule set with that change is activated only if the golden cases pass.
 """
 
 import difflib
@@ -510,6 +510,13 @@ def run(conn, deps, trigger: str = "SCHEDULE", actions_run_url: str | None = Non
         status = "FAILED"
         outcomes.append(failed({"id": "run", "url": ""}, e))
     policy_kb.get_kb()._index = None  # retrieval sees the new versions from the next request on
+    from app import policy_auto  # proposals summarise and apply themselves (migration 0022)
+
+    try:
+        policy_auto.summarise(conn, deps)
+        policy_auto.apply_open(conn)
+    except Exception as e:  # noqa: BLE001  recorded on the run; the next run tries again
+        outcomes.append(failed({"id": "auto-apply", "url": ""}, e))
     private = [{"source": o.source["id"], "status": o.status, "version": o.version, "note": o.note, "report_id": o.report_id, "proposals": o.proposals}
                for o in outcomes]
     public = [p | {"note": o.public} for p, o in zip(private, outcomes)]

@@ -1,6 +1,6 @@
 # Gate B: Demo Parameter Sheet (Standard Baroda Personal Loan)
 
-Generated from `backend/app/policy/schemes/baroda_personal_loan.yaml`. Rule set **baroda_personal_loan v1 (839ebd199f78)**. Do not edit by hand: run `scripts/generate_parameter_sheet.py`.
+Generated from `backend/app/policy/schemes/baroda_personal_loan.yaml`. Rule set **baroda_personal_loan #1 (839ebd199f78)**. Do not edit by hand: run `scripts/generate_parameter_sheet.py`.
 
 **Every value is a `DEMO_ASSUMPTION`.** Nothing has been verified against an official Bank of Baroda document, and nothing here is Bank of Baroda policy. The last column shows what unverified search excerpts said, for comparison only. The engine never reads that column, and the loader rejects any value labelled `UNVERIFIED_CANDIDATE`.
 

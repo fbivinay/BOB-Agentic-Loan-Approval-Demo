@@ -28,7 +28,6 @@ D = Decimal
 PASS, FAIL, SKIPPED, REVIEW = "PASS", "FAIL", "SKIPPED", "NEEDS_REVIEW"
 REC_OK, REC_REFER, REC_NO = "RECOMMENDED_FOR_APPROVAL", "REFER_FOR_FURTHER_REVIEW", "POTENTIALLY_INELIGIBLE"
 SALARIED = ("SALARIED_PRIVATE", "SALARIED_GOVT", "SALARIED_PSU")
-DEMO_NOTE = "per demo assumption, not Bank of Baroda policy"
 
 
 @dataclass(frozen=True)
@@ -147,7 +146,7 @@ def evaluate(rs: RuleSet, case: Case) -> Assessment:
 
     # ---- R01 minimum age
     if age < V("age.min_years"):
-        add("R01", "Minimum age", FAIL, ["age.min_years"], f"Applicant is {age}; the minimum is {V('age.min_years')} ({DEMO_NOTE}).", age=age)
+        add("R01", "Minimum age", FAIL, ["age.min_years"], f"Applicant is {age}; the minimum is {V('age.min_years')}.", age=age)
     else:
         add("R01", "Minimum age", PASS, ["age.min_years"], f"Applicant is {age}, at or above the minimum of {V('age.min_years')}.", age=age)
 
@@ -160,7 +159,7 @@ def evaluate(rs: RuleSet, case: Case) -> Assessment:
     max_tenure = max(allowed) if allowed else None
     if max_tenure is None:
         add("R02", "Age at maturity", FAIL, [max_age_param, "tenure.min_months"],
-            f"Even the shortest tenure ends after age {V(max_age_param)} ({DEMO_NOTE}).", age=age)
+            f"Even the shortest tenure ends after age {V(max_age_param)}.", age=age)
     else:
         add("R02", "Age at maturity", PASS, [max_age_param, "tenure.max_months"],
             f"Loan must end by age {V(max_age_param)}; tenure up to {max_tenure} months is allowed.", max_tenure_months=max_tenure)
@@ -196,7 +195,7 @@ def evaluate(rs: RuleSet, case: Case) -> Assessment:
 
     # ---- R05 minimum income
     if income_used < V("income.min_net_monthly"):
-        add("R05", "Minimum income", FAIL, ["income.min_net_monthly"], f"Verified net income {income_used:,.0f} is below the minimum of {V('income.min_net_monthly'):,} ({DEMO_NOTE}).", income_used=income_used)
+        add("R05", "Minimum income", FAIL, ["income.min_net_monthly"], f"Verified net income {income_used:,.0f} is below the minimum of {V('income.min_net_monthly'):,}.", income_used=income_used)
     else:
         add("R05", "Minimum income", PASS, ["income.min_net_monthly"], f"Net income used {income_used:,.0f} meets the minimum of {V('income.min_net_monthly'):,}.", income_used=income_used)
 
@@ -214,7 +213,7 @@ def evaluate(rs: RuleSet, case: Case) -> Assessment:
         why = {"NO_HISTORY": "no credit history (new to credit)", "THIN": "a thin credit file without a score"}.get(case.history_status, "no score available")
         add("R07", "Bureau score", SKIPPED, ["bureau.min_score"], f"Skipped: {why}. A missing score is not a failure; other evidence is assessed instead.")
     elif case.bureau_score < V("bureau.min_score"):
-        add("R07", "Bureau score", FAIL, ["bureau.min_score"], f"Score {case.bureau_score} is below the minimum of {V('bureau.min_score')} ({DEMO_NOTE}).", score=case.bureau_score)
+        add("R07", "Bureau score", FAIL, ["bureau.min_score"], f"Score {case.bureau_score} is below the minimum of {V('bureau.min_score')}.", score=case.bureau_score)
     else:
         add("R07", "Bureau score", PASS, ["bureau.min_score"], f"Score {case.bureau_score} meets the minimum of {V('bureau.min_score')}.", score=case.bureau_score)
 
@@ -224,9 +223,9 @@ def evaluate(rs: RuleSet, case: Case) -> Assessment:
     else:
         worst = case.max_dpd_12m or 0
         if case.has_written_off or case.has_settled:
-            add("R08", "Repayment behaviour", FAIL, ["repayment.fail_dpd_days"], f"A written-off or settled account is on file ({DEMO_NOTE}).", written_off=case.has_written_off, settled=case.has_settled)
+            add("R08", "Repayment behaviour", FAIL, ["repayment.fail_dpd_days"], f"A written-off or settled account is on file.", written_off=case.has_written_off, settled=case.has_settled)
         elif worst >= V("repayment.fail_dpd_days"):
-            add("R08", "Repayment behaviour", FAIL, ["repayment.fail_dpd_days"], f"Worst delay in 12 months was {worst} days, at or above {V('repayment.fail_dpd_days')} ({DEMO_NOTE}).", max_dpd=worst)
+            add("R08", "Repayment behaviour", FAIL, ["repayment.fail_dpd_days"], f"Worst delay in 12 months was {worst} days, at or above {V('repayment.fail_dpd_days')}.", max_dpd=worst)
         elif worst >= V("repayment.review_dpd_days") or case.late_payment_months_24m >= V("repayment.review_late_months_24m"):
             add("R08", "Repayment behaviour", REVIEW, ["repayment.review_dpd_days", "repayment.review_late_months_24m"],
                 f"Worst delay {worst} days and {case.late_payment_months_24m} late month(s) in 24 months. Referred for judgement.", max_dpd=worst, late_months=case.late_payment_months_24m)
@@ -263,10 +262,10 @@ def evaluate(rs: RuleSet, case: Case) -> Assessment:
         add("R10", "Repayment capacity (FOIR)", SKIPPED, ["foir.max_percent"], "Skipped: no allowed tenure (see age at maturity).")
     elif best_eligible < lo_amt:
         add("R10", "Repayment capacity (FOIR)", FAIL, ["foir.max_percent", "loan.min_amount"],
-            f"After existing obligations of {case.existing_monthly_obligations:,.0f}, the {V('foir.max_percent')}% limit leaves room for at most {best_eligible:,.0f}, below the minimum loan of {lo_amt:,.0f} ({DEMO_NOTE}).",
+            f"After existing obligations of {case.existing_monthly_obligations:,.0f}, the {V('foir.max_percent')}% limit leaves room for at most {best_eligible:,.0f}, below the minimum loan of {lo_amt:,.0f}.",
             emi_room=emi_room.quantize(D('0.01')), max_eligible=best_eligible)
     elif rec_amount < lo_amt:
-        add("R10", "Repayment capacity (FOIR)", FAIL, ["foir.max_percent", "loan.min_amount"], f"The requested loan cannot be sized within the limits ({DEMO_NOTE}).")
+        add("R10", "Repayment capacity (FOIR)", FAIL, ["foir.max_percent", "loan.min_amount"], f"The requested loan cannot be sized within the limits.")
     elif rec_amount < case.requested_amount:
         add("R10", "Repayment capacity (FOIR)", PASS, ["foir.max_percent"],
             f"Requested {case.requested_amount:,.0f} is above what the {V('foir.max_percent')}% limit allows; {rec_amount:,.0f} is recommended instead. FOIR after the loan: {foir_after}%.",
@@ -324,4 +323,4 @@ def evaluate(rs: RuleSet, case: Case) -> Assessment:
         "requested_amount": case.requested_amount, "requested_tenure_months": case.requested_tenure_months,
     }
     return Assessment(rec, seg, rs.identity, rules, figures, reasons,
-                      "Recommendation only. A human Assistant Manager or Branch Manager decides. All parameters are demo assumptions, not Bank of Baroda policy.")
+                      "Recommendation only. A human Assistant Manager or Branch Manager decides.")

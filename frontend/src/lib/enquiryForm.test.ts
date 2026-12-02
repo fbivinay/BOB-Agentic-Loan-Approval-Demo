@@ -18,7 +18,7 @@ test('checkApplicant mirrors the API patterns', () => {
   const today = '2026-11-26'
   assert.equal(checkApplicant(person, today), null)
   assert.equal(checkApplicant({ ...person, mobile: '5876501234' }, today), 'Mobile: 10 digits starting with 6, 7, 8 or 9.')
-  assert.equal(checkApplicant({ ...person, pan: 'ABCDE1234F' }, today), 'PAN: this demo accepts synthetic PANs only (SYNP followed by 7 digits and a letter).')
+  assert.equal(checkApplicant({ ...person, pan: 'ABCDE1234F' }, today), 'PAN: SYNP followed by 7 digits and a letter.')
   assert.equal(checkApplicant({ ...person, full_name: 'A1' }, today), 'Name: letters, spaces, dots, apostrophes and hyphens only.')
   assert.equal(checkApplicant({ ...person, date_of_birth: '2026-11-26' }, today), 'Date of birth must be in the past.')
   assert.equal(checkApplicant({ ...person, email: 'not-an-email' }, today), 'Email: enter a valid address, or leave it empty.')

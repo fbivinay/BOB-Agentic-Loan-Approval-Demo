@@ -24,7 +24,7 @@ def test_headline_figures_are_computed_from_the_views():
     assert h["historical"]["approved_amount"] == 6500000
     assert h["live"]["decisions"] == 4 and h["live"]["approval_rate"] == 0.75 and h["live"]["override_rate"] == 0.25 and h["live"]["disbursed_net"] == 790560
     assert h["portfolio"] == {"loans": 115, "outstanding": 6172501}
-    assert "synthetic" in o["labels"]["historical"].lower() and o["labels"]["data"] == "All data is synthetic."
+    assert "data generator" in o["labels"]["historical"] and o["labels"]["data"] == ""
 
 
 def test_results_are_cached_for_five_minutes():

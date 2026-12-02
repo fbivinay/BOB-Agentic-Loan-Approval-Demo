@@ -7,7 +7,7 @@ import { EmptyState } from '@/components/EmptyState'
 import { StatusPill } from '@/components/StatusPill'
 import { Need } from '@/components/ProtectedRoute'
 import { useApi } from '@/lib/useApi'
-import { dateTimeIN, inr, pct } from '@/lib/format'
+import { inr, pct } from '@/lib/format'
 import { statusLabel } from '@/lib/status'
 import { monthlySeries, type MonthlyRow } from '@/lib/analytics'
 
@@ -64,8 +64,7 @@ function Body() {
 
   return (
     <div className="space-y-6">
-      <PageHead eyebrow="Lending performance" title="Analytics"
-        lede={<>{a.labels.data} {a.labels.historical}. Live: {a.labels.live.toLowerCase()}. As of {dateTimeIN(a.as_of)}.</>} />
+      <PageHead eyebrow="Lending performance" title="Analytics" />
 
       <FiguresPanel cols={4}>
         <Figure label="Historical decisions" value={h.historical.decisions.toLocaleString('en-IN')} />
@@ -77,7 +76,7 @@ function Body() {
         <Figure label="Live decisions" value={String(h.live.decisions)} />
         <Figure label="Live approval rate" value={pct(h.live.approval_rate)} />
         <Figure label="AI overridden" value={pct(h.live.override_rate)} tone={h.live.override_rate ? 'watch' : undefined} />
-        <Figure label="Disbursed (simulated)" value={inr(h.live.disbursed_net, { compact: true })} />
+        <Figure label="Disbursed" value={inr(h.live.disbursed_net, { compact: true })} />
       </FiguresPanel>
 
       <Panel title="Decisions month by month" source={`Decisions: ${a.labels.historical}; ${a.labels.live}. Line: approval rate.`}>
@@ -92,7 +91,7 @@ function Body() {
                 formatter={(v, n) => (n === 'Approval rate' ? [pct(Number(v)), n] : [String(v), n])} />
               <Legend iconType="circle" wrapperStyle={{ fontSize: 12 }} formatter={(v) => <span style={{ color: '#4a4a52' }}>{v}</span>} />
               <Bar yAxisId="n" dataKey="historical" name="Historical" stackId="d" fill={SOFT} radius={[0, 0, 0, 0]} animationDuration={600} />
-              <Bar yAxisId="n" dataKey="live" name="Live (demo)" stackId="d" fill={BRAND} radius={[6, 6, 0, 0]} animationDuration={600} />
+              <Bar yAxisId="n" dataKey="live" name="Live" stackId="d" fill={BRAND} radius={[6, 6, 0, 0]} animationDuration={600} />
               <Line yAxisId="r" dataKey="approval_rate" name="Approval rate" type="monotone" stroke={GOOD} strokeWidth={2} dot={false} animationDuration={600} />
             </ComposedChart>
           </ResponsiveContainer>

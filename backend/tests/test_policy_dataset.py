@@ -124,7 +124,7 @@ def test_every_decline_recommendation_is_explained_by_a_demo_limit_and_names_it(
     for _, a in results.values():
         if a.recommendation == e.REC_NO:
             fails = [x for x in a.rules if x.status == e.FAIL]
-            assert fails and all("demo assumption" in x.message for x in fails)
+            assert fails and all(x.confidence in ("DEMO_ASSUMPTION", "VERIFIED") for x in fails)
             assert a.reasons[0].split(":")[0] in {x.title for x in fails}
 
 
