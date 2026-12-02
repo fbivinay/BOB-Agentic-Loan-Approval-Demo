@@ -66,7 +66,7 @@ def sanction_pack(app_id: UUID, staff: Staff = Depends(require_permission("appli
 
 
 @router.get("/applications/{app_id}/sanction-pack/{kind}/url")
-def sanction_document_url(app_id: UUID, kind: Literal["SANCTION_LETTER", "KFS", "EMI_SCHEDULE"], staff: Staff = Depends(require_permission("application.view")),
+def sanction_document_url(app_id: UUID, kind: Literal["SANCTION_LETTER", "KFS", "EMI_SCHEDULE", "TERMS_AND_CONDITIONS"], staff: Staff = Depends(require_permission("application.view")),
                           conn=Depends(get_conn), storage=Depends(get_generated_storage)):
     d = conn.execute("SELECT id, storage_path FROM generated_documents WHERE application_id = %s AND kind = %s", (app_id, kind)).fetchone()
     if d is None:

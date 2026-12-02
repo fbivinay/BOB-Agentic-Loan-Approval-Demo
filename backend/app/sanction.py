@@ -26,8 +26,8 @@ BRAND = "#C2410C"
 WORDMARK = "Baroda Lending Desk (Demo)"
 DEMO_FOOTER = ("Demonstration document generated from synthetic data and demo parameters (DEMO_ASSUMPTION). "
                "Not issued by Bank of Baroda and not a loan offer.")
-KINDS = ("SANCTION_LETTER", "KFS", "EMI_SCHEDULE")
-FILE_NAMES = {"SANCTION_LETTER": "Sanction-Letter", "KFS": "Key-Facts-Statement", "EMI_SCHEDULE": "EMI-Schedule"}
+KINDS = ("SANCTION_LETTER", "KFS", "EMI_SCHEDULE", "TERMS_AND_CONDITIONS")
+FILE_NAMES = {"SANCTION_LETTER": "Sanction-Letter", "KFS": "Key-Facts-Statement", "EMI_SCHEDULE": "EMI-Schedule", "TERMS_AND_CONDITIONS": "Terms-and-Conditions"}
 KFS_VALIDITY_WORKING_DAYS = 3  # RBI minimum for loans with a tenor of seven days or more; weekends skipped, bank holidays not modelled
 
 
@@ -197,8 +197,7 @@ def render_sanction_letter(d: dict) -> bytes:
               Paragraph(f"For {WORDMARK}<br/><br/>Authorised signatory: {d['approver']['name']}, {d['approver']['role']}<br/>"
                         f"Approved on {d['approver']['decided_at']:%d %b %Y} (human decision recorded in the audit trail)", s["p"]), Spacer(1, 14),
               Paragraph("Acceptance: I accept the sanction on the terms above and in the KFS.<br/><br/>Borrower's signature: ____________________   Date: __________",
-                        s["p"]), Spacer(1, 10),
-              Paragraph(f"Parameters: {d['policy']}. All rates, fees, limits and periods are demo assumptions, not Bank of Baroda's actual terms.", s["small"])]
+                        s["p"])]
     return _build(f"Sanction letter {d['sanction_no']}", story)
 
 
@@ -254,8 +253,7 @@ def render_kfs(d: dict) -> bytes:
             ["10", "Schedule of disbursement", "Single disbursement"], ["11", "Due date of instalments", f"Monthly, from {f['first_instalment_date']:%d %b %Y} (illustrative)"]]
     story += [_table(rows, [28, 230, 265]), Paragraph("Annex B - Repayment schedule", s["h2"]),
               Paragraph("Dates assume disbursement on the KFS date; the actual dates are fixed at disbursement and confirmed to you then.", s["small"]), Spacer(1, 4),
-              _table(_schedule_rows(d), [26, 62, 85, 80, 80, 75, 85], align_right_from=2),
-              Spacer(1, 8), Paragraph(f"Parameters: {d['policy']}. Demo assumptions, not Bank of Baroda's actual terms.", s["small"])]
+              _table(_schedule_rows(d), [26, 62, 85, 80, 80, 75, 85], align_right_from=2)]
     return _build(f"Key Facts Statement {d['proposal_no']}", story)
 
 
@@ -272,7 +270,78 @@ def render_emi_schedule(d: dict) -> bytes:
     return _build(f"EMI schedule {d['sanction_no']}", story)
 
 
-RENDER = {"SANCTION_LETTER": render_sanction_letter, "KFS": render_kfs, "EMI_SCHEDULE": render_emi_schedule}
+def render_terms(d: dict) -> bytes:
+    """The loan's general terms and conditions, written to the RBI rules that govern a retail personal loan; the figures come from this loan's KFS."""
+    from reportlab.platypus import Paragraph, Spacer
+
+    s, t, ch, c = _styles(), d["terms"], _charges_text(d), d["charges"]
+    clauses = [
+        ("Parties and the loan", f"These terms apply to the personal loan of {inr(t['amount'])} sanctioned to {d['borrower']['name']} (the Borrower) under sanction "
+         f"{d['sanction_no']} (application {d['reference']}). The sanction letter, the Key Facts Statement (KFS) and the EMI schedule form part of these terms; "
+         "where they differ, the KFS prevails."),
+        ("Purpose", "The loan is for personal consumption. It may not be used for speculative purposes, investment in capital markets, any activity prohibited by "
+         "law, or to repay a loan from another lender unless the sanction letter says so."),
+        ("Disbursement", "The loan is disbursed in a single amount to the Borrower's own bank account, never in cash or to a third party, after the conditions in "
+         "the sanction letter are met. The processing fee and GST stated in the KFS are deducted at disbursement."),
+        ("Interest", f"Interest is charged at {_pct(t['rate_bp'])}, fixed for the tenure, on the reducing principal balance, computed daily on the outstanding "
+         "amount and applied monthly. The Annual Percentage Rate (APR) in the KFS includes every charge payable to the lender."),
+        ("Repayment", f"The loan is repaid in {t['tenure_months']} equated monthly instalments (EMIs) as in the EMI schedule, through the NACH mandate or standing "
+         "instruction the Borrower registers. The first instalment falls due one month after disbursement; the actual dates are confirmed at disbursement."),
+        ("Fees and charges", "No fee or charge that is not stated in the KFS will be levied without the Borrower's explicit consent (RBI Key Facts Statement "
+         "directions, 2024). GST is payable on fees and charges at the prevailing rate."),
+        ("Penal charges", f"If an instalment is overdue, penal charges of {ch['penal']} (RBI circular on penal charges in loan accounts, 18 August 2023)."),
+        ("Prepayment and foreclosure", f"The Borrower may prepay part or all of the loan at any time. Charge: {ch['prepayment']}. No prepayment or foreclosure "
+         "charge applies to a floating-rate loan to an individual for a purpose other than business."),
+        ("Cooling-off period", f"Within {c['cooling_off_days']} days of disbursement the Borrower may exit the loan by repaying the principal and the "
+         "proportionate APR, without any penalty."),
+        ("Overdues and classification", "An account with an instalment unpaid on the due date is overdue. As the RBI requires, it is reported as SMA-0 (1 to 30 "
+         "days overdue), SMA-1 (31 to 60 days) and SMA-2 (61 to 90 days), and as a non-performing asset if an instalment stays unpaid for more than 90 days. "
+         "The Borrower is told of the overdue amount and of any change in classification."),
+        ("Recovery", "Overdue amounts are followed up in line with the RBI Fair Practices Code. Any recovery agent carries an authorisation letter and an identity "
+         "card, calls only between 8 a.m. and 7 p.m., and may not harass, threaten or humiliate the Borrower or the Borrower's family, in person, by phone or "
+         "online. The Borrower is told the name of any agency engaged."),
+        ("Credit information", "Details of the loan and its repayment are reported to credit information companies under the Credit Information Companies "
+         "(Regulation) Act, 2005. The Borrower may ask for a correction of any wrong information, which is made within the period the RBI sets."),
+        ("Changes to terms", "Any change in charges or other terms permitted by the loan agreement is told to the Borrower in advance and applies only "
+         "from the date stated in the notice. The fixed rate of interest does not change during the tenure."),
+        ("Closure", "When every amount due is paid, the loan is closed and a no-dues certificate is issued within 30 days, and the closure is reported to the "
+         "credit information companies."),
+        ("Grievance redressal", "A complaint can be made at the branch to the Branch Manager. If it is not resolved, it can be escalated to the lender's nodal "
+         "grievance officer. If it is still not resolved within 30 days, or the reply is not satisfactory, the Borrower may complain under the RBI Integrated "
+         "Ombudsman Scheme, 2021, at cms.rbi.org.in."),
+        ("Personal data", "The Borrower's personal data is used only to process, service and report this loan and as the law requires, under the Digital "
+         "Personal Data Protection Act, 2023."),
+        ("Governing law", "These terms are governed by the laws of India, and the courts at the place of the sanctioning branch have jurisdiction."),
+    ]
+    story = [Paragraph("Terms and Conditions - Personal Loan", s["h1"]),
+             Paragraph(f"Sanction: {d['sanction_no']}  |  Application: {d['reference']}  |  Date: {d['date']:%d %b %Y}", s["p"]), Spacer(1, 6)]
+    for i, (head, body) in enumerate(clauses, 1):
+        story += [Paragraph(f"{i}. {head}", s["h2"]), Paragraph(body, s["p"])]
+    story += [Spacer(1, 14), Paragraph("I have read and understood these terms and conditions and the Key Facts Statement, and I accept them.<br/><br/>"
+                                       "Borrower's signature: ____________________   Date: __________", s["p"])]
+    return _build(f"Terms and conditions {d['sanction_no']}", story)
+
+
+RENDER = {"SANCTION_LETTER": render_sanction_letter, "KFS": render_kfs, "EMI_SCHEDULE": render_emi_schedule, "TERMS_AND_CONDITIONS": render_terms}
+
+
+def ensure_terms(conn, storage, app_id, today: date):
+    """The terms and conditions for a loan sanctioned before they existed: rendered and stored once, from the same approved terms. Returns its id."""
+    from app.db import staff_tx
+
+    row = conn.execute("SELECT id FROM generated_documents WHERE application_id = %s AND kind = 'TERMS_AND_CONDITIONS'", (app_id,)).fetchone()
+    if row:
+        return row["id"]
+    d = pack_data(conn, app_id, today)
+    if PAN_RE.search(json.dumps(d, default=str)):
+        raise ValueError("refusing to render: a PAN-like value is in the sanction pack data")
+    pdf = render_terms(markup_safe(d))
+    sha = hashlib.sha256(pdf).hexdigest()
+    path = f"{app_id}/TERMS_AND_CONDITIONS-{sha[:16]}.pdf"
+    _store(storage, path, pdf, sha)
+    with staff_tx(conn, actor_type="SYSTEM"):
+        return conn.execute("INSERT INTO generated_documents (application_id, kind, storage_path, sha256, terms_id, policy_rule_set_id) VALUES (%s, %s, %s, %s, %s, %s) "
+                            "RETURNING id", (app_id, "TERMS_AND_CONDITIONS", path, sha, d["terms_id"], d["policy_rule_set_id"])).fetchone()["id"]
 
 
 def markup_safe(d: dict) -> dict:

@@ -168,7 +168,8 @@ def approval_content(conn, email_id) -> tuple[str, str, list[tuple[str, str]]]:
 
 
 def disbursement_content(conn, email_id) -> tuple[str, str, list[tuple[str, str]]]:
-    """The separate confirmation after the (simulated) release: account, amounts, repayment dates and the cooling-off window. No attachments."""
+    """The separate confirmation after the (simulated) release: account, amounts, repayment dates and the cooling-off window, with the loan's documents."""
+    from app.sanction import FILE_NAMES
     from app.sanction import pack_data
 
     e = conn.execute("SELECT o.*, ap.reference, a.full_name, a.email AS intended FROM email_outbox o JOIN applications ap ON ap.id = o.application_id "
@@ -176,7 +177,8 @@ def disbursement_content(conn, email_id) -> tuple[str, str, list[tuple[str, str]
     x = conn.execute("SELECT * FROM disbursements WHERE application_id = %s AND status = 'RELEASED'", (e["application_id"],)).fetchone()
     released = x["released_at"].date()
     html, text = disbursement_email(e["full_name"], e["reference"], x, pack_data(conn, e["application_id"], released), released, e["intended"])
-    return html, text, []
+    docs = conn.execute("SELECT kind, storage_path FROM generated_documents WHERE id = ANY(%s) ORDER BY kind", (e["attachment_ids"],)).fetchall()
+    return html, text, [(f"{FILE_NAMES[d['kind']]}-{e['reference']}.pdf", d["storage_path"]) for d in docs]
 
 
 CONTENT = {"APPROVAL": approval_content, "DISBURSEMENT_CONFIRMATION": disbursement_content}

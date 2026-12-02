@@ -9,7 +9,7 @@
 """
 
 import hashlib
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -21,7 +21,7 @@ from app import credit_profile, kyc
 from app.auth import Staff, require_permission
 from app.db import get_conn, staff_tx
 from app.lakehouse import get_lakehouse
-from app.routers.enquiries import get_today
+from app.routers.enquiries import get_today, in_period
 from app.storage import KYC_BUCKET, MAX_BYTES, get_kyc_storage, sniff, storage_for
 
 router = APIRouter(tags=["kyc"])
@@ -54,18 +54,30 @@ def _load(conn, profile_id: UUID) -> dict:
 
 
 @router.get("/kyc")
-def search(q: str | None = Query(default=None, max_length=60), limit: int = Query(default=50, ge=1, le=200),
-           staff: Staff = Depends(require_permission("application.view")), conn=Depends(get_conn)):
-    sql, params = "SELECT * FROM kyc_profiles", []
+def search(q: str | None = Query(default=None, max_length=60), status: Literal["VERIFIED", "EXPIRED", "PENDING"] | None = None,
+           source: Literal["ACCOUNT_OPENING", "LOAN_ONBOARDING", "KYC_UPDATE"] | None = None, since: datetime | None = None, until: datetime | None = None,
+           limit: int = Query(default=500, ge=1, le=1000), staff: Staff = Depends(require_permission("application.view")), conn=Depends(get_conn)):
+    """Search, status, latest-change type and a time window on the latest change. The counts follow the search and the window, and each
+    filter's counts follow the other filter, so every number on the bar is exact for what a click on it would show."""
+    where, params = " WHERE true", []
     if q and q.strip():
         s = q.strip()
-        sql += " WHERE full_name ILIKE %s OR customer_id = %s OR pan = %s"
-        params = [f"%{s}%", s.upper(), s.upper()]
-    rows = conn.execute(sql + " ORDER BY updated_at DESC, customer_id LIMIT %s", (*params, limit)).fetchall()
-    total = conn.execute("SELECT count(*) AS n FROM kyc_profiles").fetchone()["n"]
-    return {"total": total, "profiles": [{"id": str(r["id"]), "customer_id": r["customer_id"], "pan": r["pan"], "full_name": r["full_name"], "city": r["city"],
-                                          "kyc_status": r["kyc_status"], "verified_on": r["verified_on"].isoformat() if r["verified_on"] else None,
-                                          "source": r["source"], "version": r["version"]} for r in rows]}
+        where, params = where + " AND (full_name ILIKE %s OR customer_id = %s OR pan = %s)", [f"%{s}%", s.upper(), s.upper()]
+    period, pparams = in_period("updated_at", since, until)
+    where, params = where + period, params + pparams
+    by = lambda col, extra, xp: {r["k"]: r["n"] for r in conn.execute(f"SELECT {col} AS k, count(*) AS n FROM kyc_profiles{where}{extra} GROUP BY 1", (*params, *xp)).fetchall()}
+    counts = {"status": by("kyc_status", " AND source = %s" if source else "", [source] if source else []),
+              "source": by("source", " AND kyc_status = %s" if status else "", [status] if status else [])}
+    sql, sp = where, list(params)
+    if status:
+        sql, sp = sql + " AND kyc_status = %s", sp + [status]
+    if source:
+        sql, sp = sql + " AND source = %s", sp + [source]
+    rows = conn.execute(f"SELECT * FROM kyc_profiles{sql} ORDER BY updated_at DESC, customer_id LIMIT %s", (*sp, limit)).fetchall()
+    return {"total": sum(counts["status"].values()), "counts": counts,
+            "profiles": [{"id": str(r["id"]), "customer_id": r["customer_id"], "pan": r["pan"], "full_name": r["full_name"], "city": r["city"],
+                          "kyc_status": r["kyc_status"], "verified_on": r["verified_on"].isoformat() if r["verified_on"] else None,
+                          "source": r["source"], "version": r["version"], "updated_at": r["updated_at"].isoformat()} for r in rows]}
 
 
 @router.get("/kyc/{profile_id}")

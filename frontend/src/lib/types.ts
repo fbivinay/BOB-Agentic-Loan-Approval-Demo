@@ -111,7 +111,7 @@ export type KycProfile = {
 }
 
 export type KycRow = { id: string; customer_id: string | null; pan: string; full_name: string; city: string | null; kyc_status: string; verified_on: string | null
-  source: string; version: number }
+  source: string; version: number; updated_at: string }
 
 export type DocReview = {
   document: DocRow & { text_method: string | null; text_method_label: string | null; page_count: number | null; processing_note: string | null; review_note: string | null }
@@ -182,7 +182,7 @@ export type EmailView = {
 export type SanctionPack = {
   status: AppStatus; version: number; state: 'ISSUED' | 'PENDING' | 'FAILED' | 'NOT_APPLICABLE'
   job: { status: string; attempts: number; last_error: string | null } | null
-  documents: { id: string; kind: 'SANCTION_LETTER' | 'KFS' | 'EMI_SCHEDULE'; sha256: string; created_at: string; terms: { amount: string; rate_bp: number; tenure_months: number } }[]
+  documents: { id: string; kind: 'SANCTION_LETTER' | 'KFS' | 'EMI_SCHEDULE' | 'TERMS_AND_CONDITIONS'; sha256: string; created_at: string; terms: { amount: string; rate_bp: number; tenure_months: number } }[]
   approval_email: EmailView | null
   label: string
 }

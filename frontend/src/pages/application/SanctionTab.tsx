@@ -22,8 +22,8 @@ import { BlockSkeleton } from '@/components/AppShell'
 export const emailMoving = (e: { status: string; updated_at?: string } | null | undefined) =>
   !!e && (['QUEUED', 'SENDING'].includes(e.status) || (e.status === 'SENT' && !!e.updated_at && Date.now() - Date.parse(e.updated_at) < 120_000))
 
-const ORDER = ['SANCTION_LETTER', 'KFS', 'EMI_SCHEDULE']
-const TITLE = { SANCTION_LETTER: 'Sanction letter', KFS: 'Key Facts Statement', EMI_SCHEDULE: 'EMI schedule' }
+const ORDER = ['SANCTION_LETTER', 'KFS', 'EMI_SCHEDULE', 'TERMS_AND_CONDITIONS']
+const TITLE = { SANCTION_LETTER: 'Sanction letter', KFS: 'Key Facts Statement', EMI_SCHEDULE: 'EMI schedule', TERMS_AND_CONDITIONS: 'Terms and conditions' }
 
 export function EmailCard({ appId, e, onDone }: { appId: string; e: EmailView; onDone: () => void }) {
   const { me } = useSession()

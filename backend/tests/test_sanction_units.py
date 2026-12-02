@@ -51,13 +51,16 @@ def test_the_pack_is_deterministic_consistent_and_labelled_as_a_demo():
     d = data()
     a, b = sanction.render_pack(d), sanction.render_pack(d)
     assert {k: v[1] for k, v in a.items()} == {k: v[1] for k, v in b.items()}  # identical bytes: a retried job stores the same file
-    letter, kfs, sched = (text_of(a[k][0]) for k in sanction.KINDS)
+    letter, kfs, sched, terms = (text_of(a[k][0]) for k in sanction.KINDS)
     emi, apr = sanction.inr(d["figures"]["emi"]), str(d["figures"]["apr_percent"])
     for t in (letter, kfs, sched):
         assert "not a loan offer" in t.lower() and "Bank of Baroda" in t and emi in t and apr in t
     assert "Sanction Letter No. SL-2026-000003" in letter and "Anita Rao" in letter and "Rs. 4,00,000.00" in letter
     assert "Proposal number: KFS-2026-000003" in kfs and "Valid until: 01 Dec 2026" in kfs and "Annual Percentage Rate" in kfs
     assert "not as interest" in kfs and "never capitalised" in kfs  # penal charges disclosed as charges, per the RBI directions
+    assert "Parameters:" not in letter + kfs  # the rule-set line is gone from the documents
+    assert "Terms and Conditions - Personal Loan" in terms and "Integrated Ombudsman Scheme" in terms and "8 a.m. and 7 p.m." in terms
+    assert "SMA-2" in terms and "11.50% per annum" in terms and "3 days" in terms
     assert kfs.count("Total") >= 1 and f"{d['schedule'][-1].due_date:%d %b %Y}" in sched and len(d["schedule"]) == 36
 
 

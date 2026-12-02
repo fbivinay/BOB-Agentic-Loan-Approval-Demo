@@ -167,13 +167,15 @@ def release(app_id: UUID, body: Release, background: BackgroundTasks, staff: Sta
         raise HTTPException(409, "Complete the customer's acceptance and the pre-disbursement checklist first")
     pd = sanction.pack_data(conn, app_id, today)
     first_emi = finance.add_months(today, 1)
+    sanction.ensure_terms(conn, deps.generated, app_id, today)  # loans sanctioned before the terms document existed get it now
+    docs = [r["id"] for r in conn.execute("SELECT id FROM generated_documents WHERE application_id = %s ORDER BY kind", (app_id,)).fetchall()]
     with staff_tx(conn, staff.user_id, staff.role):
         r = conn.execute("UPDATE disbursements SET status = 'RELEASED', released_by = %s, simulated_reference = %s, loan_account_number = %s, first_emi_date = %s, "
                          "net_amount = %s WHERE id = %s RETURNING *",
                          (staff.user_id, _reference(), _loan_account(), first_emi, pd["figures"]["net_disbursed"], d["id"])).fetchone()
         conn.execute("SELECT app_transition(%s, 'DISBURSED', %s, 'STAFF', %s, %s)",
                      (app_id, body.expected_version, staff.user_id, f"Disbursement {r['simulated_reference']} released"))
-        outbox.queue(conn, app_id, "DISBURSEMENT_CONFIRMATION", f"Your personal loan is disbursed - {a['reference']}", [], deps.email_redirect_to)
+        outbox.queue(conn, app_id, "DISBURSEMENT_CONFIRMATION", f"Your personal loan is disbursed - {a['reference']}", docs, deps.email_redirect_to)
     if deps.kick:
         background.add_task(jobs.drain, deps, 3)
     return {"status": "DISBURSED", "banner": BANNER, "simulated_reference": r["simulated_reference"], "loan_account_number": r["loan_account_number"],
