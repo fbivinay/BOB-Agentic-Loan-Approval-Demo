@@ -694,8 +694,11 @@ main > * > :nth-child(n + 3) { animation-delay: calc(var(--enter-at) + 80ms); }
   translate: 0 var(--lift-press-y);
   transition-duration: var(--t-fast);
 }
-/* A card you type into stays still: growing under the pointer while filling details is distracting. */
-.card:has(input, textarea, select, [role="combobox"]):is(:hover, :active) {
+/* Where details are filled in, nothing zooms: not the form or card holding the fields, and not the buttons, links or cards inside it
+   (buttons otherwise grow 3% under the pointer). Covers forms, dialogs and any card with a field. Unlayered, so it beats the utilities. */
+:is(form, .card):has(input, textarea, select, [role="combobox"]):is(:hover, :active),
+:is(form, [role="dialog"], .card:has(input, textarea, select, [role="combobox"]), main:has(.card :is(input, textarea, select)))
+  :is(button, a, .card, [role="combobox"]):is(:hover, :active) {
   scale: 1;
   translate: none;
 }
