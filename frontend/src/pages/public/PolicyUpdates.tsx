@@ -10,7 +10,7 @@ import { PublicLayout, Section } from '@/pages/public/PublicLayout'
 type Source = { source_id: string; publisher: string; title: string; url: string; fetched_at: string }
 type Update = { id: string; date: string; summary: string; before: unknown; after: string | null; applies_to: string | null
   status: 'Applied' | 'Not applied' | 'Pending' | 'Reversed' | 'No change needed'; note: string | null; source: string; url: string | null
-  published: string | null; first_reading: boolean }
+  published: string | null; first_reading: boolean; quote: string | null }
 
 // Public, no sign-in: the backend serves both lists newest first.
 function usePublic<T>(path: string) {
@@ -43,6 +43,7 @@ const updateColumns: ColumnDef<Update>[] = [
     <span className="flex min-w-72 flex-col whitespace-normal">
       <span>{row.original.summary}</span>
       {row.original.applies_to && <span className="text-xs text-muted-foreground">For: {row.original.applies_to}</span>}
+      {row.original.quote && <span className="mt-1 text-xs text-ink-2">“{row.original.quote}”</span>}
     </span>) },
   { id: 'before', header: 'Before', accessorFn: (u) => String(u.before), cell: ({ row }) => <span className="tabular-nums">{typeof row.original.before === 'number' ? row.original.before.toLocaleString('en-IN') : String(row.original.before)}</span> },
   { accessorKey: 'after', header: 'Official', cell: ({ row }) => link(row.original.url, row.original.after ?? '—') },

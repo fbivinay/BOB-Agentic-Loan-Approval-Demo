@@ -51,3 +51,12 @@ def test_a_figure_for_a_group_is_applied_only_to_that_groups_rule():
     branch = {"parameter": "loan.min_amount", "evidence": {"fact": "loan_amount_min", "condition": "Metro & Urban Branch"}}
     assert policy_auto.fits(branch, fmap) == "Not applied: the official figure is only for Metro & Urban Branch"
     assert policy_auto.fits({"parameter": "age.min_years", "evidence": {"fact": "age_min_years", "condition": None}}, fmap) is None
+
+
+def test_the_public_link_jumps_to_the_quoted_sentence():
+    from app.routers.policy import deep_link
+
+    u = "https://bank.example/page"
+    assert deep_link(u, "84 Months") == u + "#:~:text=84%20Months"
+    assert deep_link(u, "Pre-payment charges under fixed rate loan is as under: - @ 3% + GST on amount") ==         u + "#:~:text=Pre%2Dpayment%20charges%20under%20fixed%20rate,GST%20on%20amount"
+    assert deep_link(u, None) == u and deep_link(None, "x") is None

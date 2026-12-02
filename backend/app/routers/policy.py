@@ -267,6 +267,17 @@ _public_cache: dict = {}
 STATUS_LABEL = {"ACTIVATED": "Applied", "NOT_APPLIED": "Not applied", "OPEN": "Pending", "DRAFTED": "Pending", "REJECTED": "Not applied"}
 
 
+def deep_link(url: str | None, quote: str | None) -> str | None:
+    """The source URL with a text fragment (#:~:text=start,end): the browser scrolls to the quoted sentence and highlights it."""
+    from urllib.parse import quote as enc
+
+    words = (quote or "").split()
+    if not url or not words:
+        return url
+    e = lambda w: enc(" ".join(w), safe="").replace("-", "%2D")  # '-' and ',' are fragment syntax
+    return f"{url.split('#')[0]}#:~:text=" + (e(words) if len(words) <= 8 else f"{e(words[:5])},{e(words[-3:])}")
+
+
 def _public_status(p: dict) -> str:
     note = p["apply_note"] or ""
     return "Reversed" if note.startswith("Reversed") else "No change needed" if note.startswith("the rules already match") else STATUS_LABEL.get(p["status"], p["status"])
@@ -280,8 +291,9 @@ def public_updates(conn=Depends(get_conn)):
     return {"updates": [{"id": str(p["id"]), "date": p["created_at"].isoformat(), "summary": p["summary"] or policy_auto.plain(p),
                          "before": p["current_value"], "after": (p["official_value"] or {}).get("printed") or (p["official_value"] or {}).get("number"),
                          "applies_to": p["evidence"].get("condition"), "status": _public_status(p),
-                         "note": p["apply_note"], "source": p["publisher"], "url": p["evidence"].get("url"),
-                         "published": None if p["publication_date"] == "unknown" else p["publication_date"], "first_reading": p["from_version"] is None}
+                         "note": p["apply_note"], "source": p["publisher"], "url": deep_link(p["evidence"].get("url"), p["evidence"].get("quote")),
+                         "published": None if p["publication_date"] == "unknown" else p["publication_date"], "first_reading": p["from_version"] is None,
+                         "quote": p["evidence"].get("quote")}
                         for p in rows]}
 
 
