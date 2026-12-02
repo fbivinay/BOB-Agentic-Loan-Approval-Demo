@@ -280,7 +280,7 @@ def public_updates(conn=Depends(get_conn)):
     return {"updates": [{"id": str(p["id"]), "date": p["created_at"].isoformat(), "summary": p["summary"] or policy_auto.plain(p),
                          "before": p["current_value"], "after": (p["official_value"] or {}).get("printed") or (p["official_value"] or {}).get("number"),
                          "applies_to": p["evidence"].get("condition"), "status": _public_status(p),
-                         "note": p["apply_note"] or p["decision_note"], "source": p["publisher"], "url": p["evidence"].get("url"),
+                         "note": p["apply_note"], "source": p["publisher"], "url": p["evidence"].get("url"),
                          "published": None if p["publication_date"] == "unknown" else p["publication_date"], "first_reading": p["from_version"] is None}
                         for p in rows]}
 
