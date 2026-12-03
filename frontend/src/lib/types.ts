@@ -89,6 +89,7 @@ export type AppRow = {
 export type DocRow = {
   id: string; requirement: string; doc_type: string; original_name: string; mime_type: string; size_bytes: number; sha256: string
   status: 'UPLOADED' | 'AWAITING_OCR' | 'NEEDS_MANUAL_REVIEW' | 'EXTRACTED' | 'VERIFIED' | 'REJECTED' | 'WITHDRAWN'; uploaded_at: string; withdrawn_reason: string | null
+  auto_verified?: boolean; processing_note?: string | null
 }
 
 export type Application = {

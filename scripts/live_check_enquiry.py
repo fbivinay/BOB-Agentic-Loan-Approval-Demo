@@ -45,7 +45,7 @@ def main() -> int:
     check("Loan Officer finds the existing customer in BigQuery", s.status_code == 200 and [r["customer_id"] for r in s.json()["results"]] == [cid], s.text[:200])
     check("Assistant Manager may not run the customer search", api.get("/customers/search", params={"q": cid}, headers=am).status_code == 403)
     r = api.post("/enquiries", headers=lo, json={"customer_id": cid, "declared_credit_history": "ESTABLISHED", "requested_amount": "300000",
-                                                 "requested_tenure_months": 36, "documents_available": ["APPLICATION_FORM"]})
+                                                 "requested_tenure_months": 36, "documents_available": ["PAN_CARD"]})
     check("draft enquiry is created with indicative figures", r.status_code == 201, r.text[:300])
     if r.status_code != 201:
         return 1

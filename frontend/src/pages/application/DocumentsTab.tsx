@@ -171,6 +171,10 @@ export function DocumentsTab({ app, reload }: TabProps) {
                       {statusLabel(d.doc_type)} for {statusLabel(d.requirement)} · {(d.size_bytes / 1024).toFixed(0)} KB · {dateTimeIN(d.uploaded_at)}
                       {d.withdrawn_reason && <> · withdrawn: {d.withdrawn_reason}</>}
                     </span>
+                    {d.auto_verified && <span className="block text-xs font-medium text-good">Verified by AI: everything matches the application</span>}
+                    {d.status === 'EXTRACTED' && d.processing_note?.includes('needs a person') && (
+                      <span className="block text-xs font-medium text-problem">{d.processing_note.replace(/^.*?needs a person: /, 'Check by hand: ')}</span>
+                    )}
                   </span>
                   <span className="flex shrink-0 items-center gap-2">
                     {(d.status === 'UPLOADED' || d.status === 'AWAITING_OCR') && <Loader2 className="size-3.5 animate-spin text-muted-foreground" />}

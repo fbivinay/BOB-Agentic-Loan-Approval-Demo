@@ -31,5 +31,5 @@ export function statusLabel(s: string): string {
 
 // Exactly as backend/app/routers/documents.py METHOD_LABEL.
 export const METHOD_LABEL: Record<string, string> = {
-  EMBEDDED_TEXT: 'Embedded PDF text (not OCR)', GEMINI_VISION: 'Read by Gemini (AI, not OCR)', MANUAL: 'Keyed in by staff', PREPARED_DEMO_TEXT: 'Prepared data — not OCR',
+  EMBEDDED_TEXT: 'Embedded PDF text', GEMINI_VISION: 'Read by Gemini (AI)', MANUAL: 'Keyed in by staff', PREPARED_DEMO_TEXT: 'Prepared data',
 }

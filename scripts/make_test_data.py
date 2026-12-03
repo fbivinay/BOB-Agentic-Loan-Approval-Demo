@@ -49,76 +49,6 @@ def months_back(n: int) -> list[date]:
     return sorted(out)
 
 
-def signed_form(c: dict, e: dict, rel: str, amount: int, tenure: int) -> bytes:
-    """A filled and signed personal loan application form: the applicant's details, the loan asked for, the declaration and a signature."""
-    import io
-    from datetime import date as _date
-
-    from reportlab.lib.pagesizes import A4
-    from reportlab.pdfgen import canvas
-
-    buf = io.BytesIO()
-    pdf = canvas.Canvas(buf, pagesize=A4)
-    w, h = A4
-    pdf.setFont("Helvetica-Bold", 15)
-    pdf.drawString(50, h - 60, "Personal Loan Application Form")
-    pdf.setFont("Helvetica", 8)
-    pdf.drawString(50, h - 74, "Bank of Baroda (demo) - sample form for testing")
-    y = h - 110
-
-    def section(title):
-        nonlocal y
-        pdf.setFont("Helvetica-Bold", 11)
-        pdf.drawString(50, y, title)
-        pdf.line(50, y - 4, w - 50, y - 4)
-        y -= 22
-
-    def row(label, value):
-        nonlocal y
-        pdf.setFont("Helvetica", 10)
-        pdf.drawString(60, y, f"{label}:")
-        pdf.drawString(230, y, str(value or "-"))
-        y -= 18
-
-    section("1. Applicant")
-    row("Applicant name", c["full_name"])
-    row("Date of birth", c["date_of_birth"])
-    row("PAN", c["pan"])
-    row("Mobile", c["mobile"])
-    row("Email", c["email"] or "-")
-    row("Address", f"{c['address_line']}, {c['city']}, {c['state']} {c['pincode']}")
-    row("Customer ID", c["customer_id"] if rel == "ETB" else "New to bank")
-    y -= 6
-    section("2. Employment")
-    row("Employment", JOB.get(e.get("employment_type"), e.get("employment_type")))
-    row("Employer / business", e.get("employer_name") or "-")
-    row("Designation", e.get("designation") or "-")
-    y -= 6
-    section("3. Loan")
-    row("Loan amount applied for", amount)
-    row("Tenure requested", f"{tenure} months")
-    row("Purpose", "Personal use")
-    y -= 6
-    section("4. Declaration")
-    pdf.setFont("Helvetica", 9)
-    for line in ("I declare that the information given in this form is true and complete, and I authorise the bank to verify it, including",
-                 "a credit bureau check. I have read the terms of the loan."):
-        pdf.drawString(60, y, line)
-        y -= 14
-    y -= 10
-    row("Signed", "yes")
-    row("Place", c["city"])
-    row("Date", _date.today().strftime("%d %b %Y"))
-    # the signature: the applicant's name in a hand-like slant over the line
-    pdf.setFont("Times-BoldItalic", 20)
-    pdf.drawString(330, y - 6, c["full_name"])
-    pdf.line(320, y - 12, w - 60, y - 12)
-    pdf.setFont("Helvetica", 8)
-    pdf.drawString(320, y - 24, f"Signature: {c['full_name']}")
-    pdf.save()
-    return buf.getvalue()
-
-
 def misspell(name: str) -> str:
     first, *rest = name.split()
     i = max(1, len(first) // 2)
@@ -160,7 +90,6 @@ def documents(folder: Path, c: dict, e: dict, rel: str, problem: str | None, pai
     shifted = f"{int(dob[:4]) - 2}{dob[4:]}"
     (folder / "Aadhaar (masked).pdf").write_bytes(td.aadhaar(name, shifted if problem == "DOB_MISMATCH" else dob, c.get("gender") or "",
                                                              c.get("aadhaar_last4") or "0000", addr))
-    (folder / "Application form (signed).pdf").write_bytes(signed_form(c, e, rel, AMOUNT, TENURE))
     six, income_files, doc = months_back(6), [], ""
     bank = "Bank of Baroda" if paid_here else "Canara Bank"
     account = f"{'ACC' if paid_here else 'CNRB'}-{abs(hash(c['customer_id'])) % 10**8:08d}"
@@ -214,13 +143,14 @@ def readme(folder: Path, c: dict, e: dict, rel: str, score: str, files: list[str
         salary = [f"Salary paid into this Bank of Baroda account: **Yes** - {st['payer']}, about {st['average']:,} a month. Tick it, enter a declared "
                   f"income (try {st['average']:,} to see it match, or {int(st['average'] * 14 // 10):,} to see it differ) and check it.", ""] if st["average"] else [
                   "Salary paid into this Bank of Baroda account: **No** - leave the tick off (ticking it shows that no salary is paid into this bank).", ""]
-    rest = ["signed application form", "PAN card", "Aadhaar"] + (["business proof (registration certificate)"] if job.startswith("SELF") else ["pension payment order"] if job == "PENSIONER" else [])
+    rest = ["business proof (registration certificate)"] if job.startswith("SELF") else ["pension payment order"] if job == "PENSIONER" else []
     (folder / "README.md").write_text("\n".join([
         f"# {c['full_name']}", "", f"{REL[rel][:-1]} · {JOB[job]} · {e.get('employer_name') or ''}", "",
-        "## 1. Who is asking", "", *how, "", "## 2. Loan", "", f"Amount **{AMOUNT}**, tenure **{TENURE}** months (as on the signed application form).", "",
+        "## 1. Who is asking", "", *how, "", "## 2. Loan", "", f"Amount **{AMOUNT}**, tenure **{TENURE}** months.", "",
         "## 3. CIBIL score check", "", f"Expected score: **{score}**" + (" - below 650, so not eligible" if score.isdigit() and int(score) < 650 else ""), "",
         "## 4. Income proof", "", *salary, "Upload: " + ", ".join(files) + ".", "",
-        "## Application (after converting)", "", "Upload the rest against the checklist: " + ", ".join(rest) + ".", "",
+        "## 5. ID proof", "", "Upload: PAN card.pdf, Aadhaar (masked).pdf.", "",
+        *(["## Application (after converting)", "", "Upload the rest against the checklist: " + ", ".join(rest) + ".", ""] if rest else []),
         *([f"## Planted problem", "", f"- {problem_text}", ""] if problem_text else ["## Documents", "", "All proper: every value matches the bank's records.", ""]),
         f"Monthly income on record: {int(float(e.get('declared_monthly_net') or 0)):,}", ""]), encoding="utf-8")
 

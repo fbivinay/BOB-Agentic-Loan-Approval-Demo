@@ -1,10 +1,10 @@
 """Document text and field extraction.
 
 Text, from exactly one labelled method (never another OCR engine, never a silent substitution):
-  EMBEDDED_TEXT              the PDF's own text layer, for born-digital PDFs. Not OCR, never labelled as OCR.
-  PREPARED_DEMO_TEXT         generated demonstration values for degraded demo documents: "Prepared demo data — not OCR", never evidence
+  EMBEDDED_TEXT              the PDF's own text layer, for born-digital PDFs.
+  PREPARED_DEMO_TEXT         generated demonstration values for degraded demo documents: "Prepared data", never evidence
   GEMINI_VISION              any other scan or photo (new customers, KYC updates): Gemini reads the image itself, in one call that
-                             returns the page text and the fields. Labelled "Read by Gemini (AI, not OCR)"; a person verifies every value.
+                             returns the page text and the fields. Labelled "Read by Gemini (AI)".
   MANUAL                     the Loan Officer keys values from the document image
 There is no OCR engine. Without GEMINI_API_KEY, scans go straight to manual review.
 GEMINI_VISION sends the image as it is, so PANs cannot be replaced first: synthetic documents only, as for the rest of the demo.
@@ -50,8 +50,6 @@ FIELDS: dict[str, dict[str, tuple[str, str]]] = {
     "BUSINESS_PROOF": {"business_name": ("text", "business name"), "registration_number": ("text", "registration or GSTIN number"),
                        "proprietor_name": ("text", "proprietor or partner name")},
     "PENSION_ORDER": {"pensioner_name": ("text", "pensioner name"), "ppo_number": ("text", "pension payment order number"), "monthly_pension": ("amount", "monthly pension")},
-    "APPLICATION_FORM": {"applicant_name": ("text", "applicant name"), "requested_amount": ("amount", "loan amount applied for"),
-                         "signed": ("text", "whether the form is signed: yes or no")},
     "PHOTOGRAPH": {},
     "EMPLOYMENT_PROOF": {"employee_name": ("text", "employee name"), "employer": ("text", "employer"), "designation": ("text", "designation"),
                          "date_of_joining": ("date", "date of joining")},

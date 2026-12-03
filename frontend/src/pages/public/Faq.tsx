@@ -3,10 +3,10 @@ import { PublicLayout } from '@/pages/public/PublicLayout'
 const QA: [string, string][] = [
   ['Does the AI approve loans?',
     'No. The AI reads documents, checks them, finds the relevant policy passages and recommends one of three outcomes. Only an Assistant Manager or a Branch Manager can approve or decline, and the database refuses any decision that does not come from them. Every recommendation is shown as "AI recommendation, human decides".'],
-  ['What does "Prepared data — not OCR" mean?',
+  ['What does "Prepared data" mean?',
     'Some documents are deliberately degraded scans. Their values are prepared in advance and labelled exactly like that. It is never treated as evidence: a person confirms or keys every value.'],
-  ['Is there an OCR engine?',
-    'No. Born-digital PDFs are read from their own text layer. Scans and photos are read by Gemini from the image, labelled "Read by Gemini (AI, not OCR)", and every value is an AI suggestion until a person verifies it.'],
+  ['How are documents read and checked?',
+    'Born-digital PDFs are read from their own text layer; scans and photos are read by Gemini from the image. When every value is read cleanly and the name, date of birth, PAN and income match the application, the AI verifies the document itself. Anything that differs goes to a person.'],
   ['Where do the policy figures come from?',
     'From a versioned rule set. Each figure is labelled either as an assumption or as verified, with a quote from the official Bank of Baroda or RBI page. A daily monitor compares the official pages with the rules; what it finds is listed on the public Policy page.'],
   ['Who can change a rule?',

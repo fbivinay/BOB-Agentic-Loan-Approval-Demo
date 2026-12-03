@@ -13,7 +13,7 @@ export function AiPill({ recommendation }: { recommendation: string | null | und
   )
 }
 
-/** How a value was read. Prepared demo text is never presented as OCR. */
+/** How a value was read. */
 export function MethodChip({ method }: { method: string | null | undefined }) {
   if (!method) return null
   return (

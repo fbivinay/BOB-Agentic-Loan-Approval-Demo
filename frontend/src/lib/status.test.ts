@@ -15,5 +15,5 @@ test('labels', () => {
   assert.equal(statusLabel('DOCS_PENDING'), 'Documents pending')
   assert.equal(statusLabel('AI_ASSESSED'), 'AI assessed')
   assert.equal(statusLabel('NTB'), 'New to bank')
-  assert.equal(METHOD_LABEL.PREPARED_DEMO_TEXT, 'Prepared data — not OCR')
+  assert.equal(METHOD_LABEL.PREPARED_DEMO_TEXT, 'Prepared data')
 })

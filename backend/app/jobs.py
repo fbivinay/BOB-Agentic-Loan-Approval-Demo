@@ -181,14 +181,14 @@ def _process(conn, doc: dict, job: dict, deps: Deps, step) -> None:
     if doc["mime_type"] == "application/pdf":
         pages = docproc.embedded_text(data)
         if pages:
-            method, engine = "EMBEDDED_TEXT", "pypdf text layer (not OCR)"
+            method, engine = "EMBEDDED_TEXT", "pypdf text layer"
     if not pages:
         prepared = deps.store.prepared_values(doc["sha256"])
         if prepared:
             step("text", method="PREPARED_DEMO_TEXT")
-            rows = [{"field": k, "value": docproc.normalise(spec[k][0], prepared.get(k))[0], "check_note": "Prepared data — not OCR"} for k in spec]
+            rows = [{"field": k, "value": docproc.normalise(spec[k][0], prepared.get(k))[0], "check_note": "Prepared data"} for k in spec]
             _save_fields(conn, doc_id, rows, "PREPARED_DEMO_TEXT", "PREPARED_DEMO_TEXT", None)
-            _set_doc(conn, doc_id, "NEEDS_MANUAL_REVIEW", "Prepared data — not OCR. Confirm or re-key each value from the document image before verifying.",
+            _set_doc(conn, doc_id, "NEEDS_MANUAL_REVIEW", "Prepared data. Confirm or re-key each value from the document image before verifying.",
                      text_method="PREPARED_DEMO_TEXT")
             return
         if deps.gemini is None:
@@ -204,7 +204,7 @@ def _process(conn, doc: dict, job: dict, deps: Deps, step) -> None:
         if not cached:
             deps.store.append("extraction_outputs", [{"source_sha256": doc["sha256"], "document_id": str(doc_id), "application_id": str(doc["application_id"]),
                                                       "model": deps.model, "prompt_version": docproc.READ_PROMPT_VERSION, "output_json": reading.model_dump_json()}])
-        pages, method, engine = reading.pages, "GEMINI_VISION", f"{deps.model} reading the image (AI, not OCR)"
+        pages, method, engine = reading.pages, "GEMINI_VISION", f"{deps.model} reading the image (AI)"
         extraction = docproc.Extraction(fields=reading.fields)
     step("text", method=method, engine=engine, pages=len(pages))
     if not deps.store.document_pages(str(doc_id)):
@@ -234,8 +234,45 @@ def _process(conn, doc: dict, job: dict, deps: Deps, step) -> None:
     _save_fields(conn, doc_id, rows, "AI_EXTRACTED", method, deps.model)
     flagged = sum(1 for r in rows if r["check_note"])
     step("check", fields=len(rows), flagged=flagged)
-    _set_doc(conn, doc_id, "EXTRACTED", f"{len(rows)} fields extracted from {method.replace('_', ' ').lower()}; {flagged} flagged for a closer look. "
-                                         "A person reviews and verifies them.")
+    # a field the document simply does not print is no problem; a value read but flagged, or a key field missing, is
+    flagged = sum(1 for r in rows if r["check_note"] and r["value"] is not None)
+    missing = [r["field"].replace("_", " ") for r in rows if r["value"] is None and r["field"] in ESSENTIAL.get(doc["doc_type"], {r["field"]})]
+    problems = ([f"not found on the document: {', '.join(missing)}"] if missing else []) + _problems(conn, doc, rows, pages)
+    if flagged or problems:
+        _set_doc(conn, doc_id, "EXTRACTED", f"{len(rows)} fields read by AI; needs a person: "
+                 + "; ".join(([f"{flagged} field(s) flagged for a closer look"] if flagged else []) + problems) + ".")
+        return
+    # read cleanly and nothing differs from the applicant: the AI verifies it; only a document with a problem waits for a person
+    _set_doc(conn, doc_id, "EXTRACTED", f"{len(rows)} fields read by AI")
+    with staff_tx(conn, actor_type="AGENT"):
+        conn.execute("UPDATE documents SET status = 'VERIFIED', auto_verified = true, reviewed_at = now(), "
+                     "processing_note = %s WHERE id = %s", (f"{len(rows)} fields read by AI; everything matches the applicant. Verified by AI.", doc_id))
+    step("auto_verified")
+
+
+# the fields that must be read before the AI verifies a document itself (any other field may simply not be printed); a kind not
+# listed needs every field
+ESSENTIAL = {"PAN_CARD": {"name", "dob", "pan"}, "AADHAAR_MASKED": {"name", "dob", "aadhaar_masked"}, "PASSPORT": {"name", "dob", "passport_number"},
+             "DRIVING_LICENCE": {"name", "dob", "licence_number"}, "VOTER_ID": {"name", "epic_number"},
+             "SALARY_SLIP": {"employee_name", "employer", "month", "net"}, "ITR": {"name", "pan", "assessment_year", "gross_total_income"},
+             "BANK_STATEMENT": {"account_holder", "period", "income_credit_total"}, "BUSINESS_PROOF": {"business_name", "registration_number"},
+             "PENSION_ORDER": {"pensioner_name", "monthly_pension"}}
+
+
+def _problems(conn, doc: dict, rows: list[dict], pages: list[str]) -> list[str]:
+    """What stops the AI verifying a document itself: a full Aadhaar number, or a name, date of birth, PAN or income that differs
+    from the application (the same checks a person's verification runs)."""
+    from app import discrepancy
+    from app.routers.applications import load
+
+    fields = {r["field"]: r["value"] for r in rows}
+    out = []
+    if (doc["doc_type"] == "AADHAAR_MASKED" and docproc.UNMASKED_AADHAAR.search(fields.get("aadhaar_masked") or "")) or             docproc.full_aadhaar_in(list(pages) + [v or "" for v in fields.values()]):
+        out.append("it shows a full 12-digit Aadhaar number")
+    app = load(conn, doc["application_id"])
+    out += [x["detail"] for x in discrepancy.find(app, app["declared_monthly_net"], [{"id": doc["id"], "doc_type": doc["doc_type"], "fields": fields}])]
+    return out
+
 
 
 def assess_application(conn, job: dict, deps: Deps) -> None:

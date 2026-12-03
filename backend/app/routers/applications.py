@@ -37,7 +37,7 @@ router = APIRouter(tags=["applications"])
 
 # which physical documents satisfy each checklist requirement
 ACCEPTS = {
-    "APPLICATION_FORM": {"APPLICATION_FORM"}, "PHOTOGRAPH": {"PHOTOGRAPH"}, "PAN_CARD": {"PAN_CARD"},
+    "PHOTOGRAPH": {"PHOTOGRAPH"}, "PAN_CARD": {"PAN_CARD"},
     "ADDRESS_PROOF": {"AADHAAR_MASKED", "PASSPORT", "VOTER_ID", "DRIVING_LICENCE"}, "SALARY_SLIPS_3M": {"SALARY_SLIP"}, "ITR_1Y": {"ITR"}, "ITR_2Y": {"ITR"},
     "BUSINESS_PROOF": {"BUSINESS_PROOF"}, "PENSION_PROOF": {"PENSION_ORDER"}, "BANK_STATEMENT_6M": {"BANK_STATEMENT"},
     "SUPPORTING": {"EMPLOYMENT_PROOF", "OTHER"},  # optional extra evidence, never on the checklist
@@ -130,7 +130,7 @@ def checklist_codes(checklist: dict) -> set[str]:
 def doc_view(d: dict) -> dict:
     return {"id": str(d["id"]), "requirement": d["requirement"], "doc_type": d["doc_type"], "original_name": d["original_name"], "mime_type": d["mime_type"],
             "size_bytes": d["size_bytes"], "sha256": d["sha256"], "status": d["status"], "uploaded_at": d["uploaded_at"].isoformat(),
-            "withdrawn_reason": d["withdrawn_reason"]}
+            "withdrawn_reason": d["withdrawn_reason"], "auto_verified": bool(d.get("auto_verified")), "processing_note": d.get("processing_note")}
 
 
 def view(conn, row: dict) -> dict:
@@ -294,9 +294,9 @@ def complete_intake(app_id: UUID, body: CompleteIntake, staff: Staff = Depends(r
 # ---------------------------------------------------------------- documents
 @router.put("/applications/{app_id}/documents", status_code=201)
 async def upload_document(app_id: UUID, request: Request, background: BackgroundTasks,
-                          requirement: Literal["APPLICATION_FORM", "PHOTOGRAPH", "PAN_CARD", "ADDRESS_PROOF", "SALARY_SLIPS_3M", "ITR_1Y", "ITR_2Y",
+                          requirement: Literal["PHOTOGRAPH", "PAN_CARD", "ADDRESS_PROOF", "SALARY_SLIPS_3M", "ITR_1Y", "ITR_2Y",
                                                "BUSINESS_PROOF", "PENSION_PROOF", "BANK_STATEMENT_6M", "SUPPORTING"],
-                          doc_type: Literal["APPLICATION_FORM", "PHOTOGRAPH", "PAN_CARD", "AADHAAR_MASKED", "PASSPORT", "VOTER_ID", "DRIVING_LICENCE", "SALARY_SLIP", "ITR",
+                          doc_type: Literal["PHOTOGRAPH", "PAN_CARD", "AADHAAR_MASKED", "PASSPORT", "VOTER_ID", "DRIVING_LICENCE", "SALARY_SLIP", "ITR",
                                             "BANK_STATEMENT", "BUSINESS_PROOF", "PENSION_ORDER", "EMPLOYMENT_PROOF", "OTHER"],
                           file_name: str = Query(min_length=1, max_length=200),
                           staff: Staff = Depends(require_permission("application.intake")), conn=Depends(get_conn),

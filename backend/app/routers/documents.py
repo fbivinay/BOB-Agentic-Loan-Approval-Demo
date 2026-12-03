@@ -1,6 +1,7 @@
 """Document review: the Loan Officer checks each document's text and fields, corrects or keys values, verifies or rejects the document,
 resolves discrepancies, and attests that the documents are complete. Every human change is recorded (extraction_corrections and the audit
-trail). AI output is a suggestion here: nothing becomes evidence until a person verifies it, and prepared demo data never does.
+trail). A document the AI read cleanly, with nothing differing from the applicant, is verified by the AI itself (jobs._process); a person
+reviews only documents with a problem, and prepared demo data is never evidence.
 """
 
 import hmac
@@ -19,7 +20,7 @@ from app.routers.applications import doc_view, load, load_doc
 from app.routers.enquiries import get_today
 
 router = APIRouter(tags=["documents"])
-METHOD_LABEL = {"EMBEDDED_TEXT": "Embedded PDF text (not OCR)", "GEMINI_VISION": "Read by Gemini (AI, not OCR)", "MANUAL": "Keyed in by staff", "PREPARED_DEMO_TEXT": "Prepared data — not OCR"}
+METHOD_LABEL = {"EMBEDDED_TEXT": "Embedded PDF text", "GEMINI_VISION": "Read by Gemini (AI)", "MANUAL": "Keyed in by staff", "PREPARED_DEMO_TEXT": "Prepared data"}
 
 
 class FieldValues(BaseModel):
@@ -65,9 +66,9 @@ def review(app_id: UUID, doc_id: UUID, staff: Staff = Depends(require_permission
     return {"document": doc_view(d) | {"text_method": d["text_method"], "text_method_label": METHOD_LABEL.get(d["text_method"]), "page_count": d["page_count"],
                                        "processing_note": d["processing_note"], "review_note": d["review_note"]},
             "expected_fields": {k: {"kind": kind, "description": desc} for k, (kind, desc) in docproc.FIELDS.get(d["doc_type"], {}).items()},
-            "fields": [f | {"updated_at": f["updated_at"].isoformat(), "source_label": "Prepared data — not OCR" if f["source"] == "PREPARED_DEMO_TEXT" else
-                            "AI suggestion, not yet verified" if f["source"] == "AI_EXTRACTED" else "Entered or confirmed by staff"} for f in fields],
-            "pages": [{"page_no": p["page_no"], "text": p["text"], "method": p["extraction_method"], "engine": p["engine"]} for p in pages],
+            "fields": [f | {"updated_at": f["updated_at"].isoformat(), "source_label": "Prepared data" if f["source"] == "PREPARED_DEMO_TEXT" else
+                            ("Read by AI, verified by AI" if d.get("auto_verified") else "AI suggestion, not yet verified") if f["source"] == "AI_EXTRACTED" else "Entered or confirmed by staff"} for f in fields],
+            "pages": [{"page_no": p["page_no"], "text": p["text"], "method": p["extraction_method"], "engine": (p["engine"] or "").replace(" (not OCR)", "").replace(", not OCR", "")} for p in pages],
             "corrections": [c | {"corrected_by": str(c["corrected_by"]), "corrected_at": c["corrected_at"].isoformat()} for c in corrections]}
 
 

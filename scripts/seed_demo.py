@@ -94,25 +94,7 @@ def plan(n_apps: int, n_enq: int, seed: int, customers: dict, docs: dict) -> lis
     return cases
 
 
-# ---------------------------------------------------------------- synthetic form and photograph
-def application_form(name: str, amount: int, tenure: int) -> bytes:
-    from reportlab.lib.pagesizes import A4
-    from reportlab.pdfgen import canvas
-
-    buf = io.BytesIO()
-    c = canvas.Canvas(buf, pagesize=A4)
-    y = 800
-    for size, text in [(14, "Personal Loan Application Form"), (9, "SYNTHETIC DEMO DOCUMENT - not a Bank of Baroda form"), (11, ""),
-                       (11, f"Applicant name: {name}"), (11, f"Loan amount applied for: {amount}"), (11, f"Tenure requested: {tenure} months"),
-                       (11, "Purpose: Personal use"), (11, ""), (11, "Declaration: I confirm the information given is true."), (11, "Signed: yes"),
-                       (11, f"Signature: {name}")]:
-        c.setFont("Helvetica-Bold" if size == 14 else "Helvetica", size)
-        c.drawString(60, y, text)
-        y -= 26
-    c.save()
-    return buf.getvalue()
-
-
+# ---------------------------------------------------------------- synthetic photograph
 def certificate(title: str, lines: list[tuple[str, str]]) -> bytes:
     """A simple born-digital certificate (business registration or pension payment order), marked SAMPLE / DEMO."""
     from reportlab.lib.pagesizes import A4
@@ -403,9 +385,6 @@ def upload_and_verify(d: Desk, c: dict, a: dict, cust: dict, docs: dict) -> None
             files.append((req, x["doc_type"], x["file_name"], read_doc(x["file_name"]), json.loads(x["expected_fields"])))
             have.add(req)
     name = cust["full_name"]
-    if "APPLICATION_FORM" in wanted and "APPLICATION_FORM" not in have:
-        files.append(("APPLICATION_FORM", "APPLICATION_FORM", "application_form.pdf", application_form(name, c["amount"], c["tenure"]),
-                      {"applicant_name": name, "requested_amount": str(c["amount"]), "signed": "yes"}))
     if "PHOTOGRAPH" in wanted and "PHOTOGRAPH" not in have:
         files.append(("PHOTOGRAPH", "PHOTOGRAPH", "photograph.png", photograph(name), {}))
     files += extra_documents(cust, c["customer_id"], wanted, have)
@@ -423,7 +402,6 @@ def upload_and_verify(d: Desk, c: dict, a: dict, cust: dict, docs: dict) -> None
     d.drain_until(lambda: not pending(), tries=120)
     # what each document prints, also for one uploaded before an interruption (matched by its file name)
     printed = {x["file_name"]: json.loads(x["expected_fields"]) for x in docs[c["customer_id"]]}
-    printed["application_form.pdf"] = {"applicant_name": name, "requested_amount": str(c["amount"]), "signed": "yes"}
     printed |= {fname: f for _, _, fname, _, f in extra_documents(cust, c["customer_id"], wanted, set())}
     for x in d.app(aid)["documents"]:
         if x["status"] in ("VERIFIED", "WITHDRAWN", "REJECTED"):

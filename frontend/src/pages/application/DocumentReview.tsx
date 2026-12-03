@@ -45,7 +45,7 @@ export function DocumentReview({ appId, docId, onChanged }: { appId: string; doc
     const res = await run(() => api<{ discrepancies_opened: number; application_status: string }>(`${path}/verify`, { body: {} }), { onDone: after })
     if (res) {
       toast.success('Document verified')
-      if (res.discrepancies_opened) toast.warning(`${res.discrepancies_opened} discrepanc${res.discrepancies_opened === 1 ? 'y' : 'ies'} found against the application form`)
+      if (res.discrepancies_opened) toast.warning(`${res.discrepancies_opened} discrepanc${res.discrepancies_opened === 1 ? 'y' : 'ies'} found against the application`)
     }
   }
 

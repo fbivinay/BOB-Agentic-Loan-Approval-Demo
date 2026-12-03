@@ -4,8 +4,8 @@ Ingest (owner tool now, the Phase 12 monitor later) fetches each source in polic
 `policy-sources` bucket, and appends the cleaned text to lh_raw (policy_sources, policy_chunks). lh_curated.policy_chunks holds the latest
 version of every source and is what the assessment reads.
 
-Text methods: HTML pages are read from their markup (HTML_TEXT, not OCR). Born-digital PDFs use their own text layer (EMBEDDED_TEXT, not
-OCR). A PDF page with no text layer is never passed off as text: the source is recorded as AWAITING_OCR and has no chunks.
+Text methods: HTML pages are read from their markup (HTML_TEXT). Born-digital PDFs use their own text layer (EMBEDDED_TEXT).
+A PDF page with no text layer is never passed off as text: the source is recorded as AWAITING_OCR and has no chunks.
 
 Retrieval is BM25 over the chunks of the latest versions. It is deterministic, needs no paid service, and every hit carries the source
 URL, version, fetch time, section and (for PDFs) page, so a reviewer can open the exact passage. Retrieved text is shown as evidence only;
