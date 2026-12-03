@@ -43,6 +43,7 @@ export type Indicative = {
     documents_available: string[]
     bank_facts: Record<string, unknown> | null
     income_credited_here?: boolean
+    document_income_source?: string | null
   }
   closed_reason?: string
 }
@@ -60,6 +61,7 @@ export type Enquiry = {
   converted_application_id: string | null
   income_documents: { id: string; doc_type: string; original_name: string; uploaded_at: string; reading: IncomeReading | null; carried: boolean }[]
   document_problems?: string[]
+  missing_id?: string[]
   created_at: string
   updated_at: string
 }

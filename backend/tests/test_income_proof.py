@@ -52,3 +52,11 @@ def test_cross_check_slips_against_statement():
     assert ip.cross_check([doc("SALARY_SLIP", "67500"), doc("BANK_STATEMENT", "50000")])[0].endswith("35% higher")
     assert ip.cross_check([doc("SALARY_SLIP", "51000"), doc("BANK_STATEMENT", "50000")]) == []
     assert ip.cross_check([doc("SALARY_SLIP", "67500")]) == []
+
+
+def test_missing_id():
+    d = lambda t: {"doc_type": t}  # noqa: E731
+    assert ip.missing_id([]) == ["PAN card", "Aadhaar, passport or driving licence"]
+    assert ip.missing_id([d("PAN_CARD"), d("ITR")]) == ["Aadhaar, passport or driving licence"]
+    assert ip.missing_id([d("PAN_CARD"), d("DRIVING_LICENCE")]) == []
+    assert ip.missing_id([d("PASSPORT")]) == ["PAN card"]

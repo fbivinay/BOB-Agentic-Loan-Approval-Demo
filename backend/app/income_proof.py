@@ -12,9 +12,16 @@ from decimal import Decimal, InvalidOperation
 from app import docproc
 
 LABEL = {"ITR": "Income tax return", "SALARY_SLIP": "Salary slip", "BANK_STATEMENT": "Bank statement", "PAN_CARD": "PAN card",
-         "AADHAAR_MASKED": "Aadhaar (masked)"}
+         "AADHAAR_MASKED": "Aadhaar (masked)", "PASSPORT": "Passport", "DRIVING_LICENCE": "Driving licence"}
 REQUIREMENT = {"ITR": "ITR_2Y", "SALARY_SLIP": "SALARY_SLIPS_3M", "BANK_STATEMENT": "BANK_STATEMENT_6M", "PAN_CARD": "PAN_CARD",
-               "AADHAAR_MASKED": "ADDRESS_PROOF"}  # where it goes in the application
+               "AADHAAR_MASKED": "ADDRESS_PROOF", "PASSPORT": "ADDRESS_PROOF", "DRIVING_LICENCE": "ADDRESS_PROOF"}  # where it goes in the application
+SECOND_ID = ("AADHAAR_MASKED", "PASSPORT", "DRIVING_LICENCE")  # with the PAN card, one of these is required before an enquiry becomes an application
+
+
+def missing_id(docs: list[dict]) -> list[str]:
+    """The ID proof still to upload: the PAN card, and one of masked Aadhaar, passport or driving licence."""
+    have = {d["doc_type"] for d in docs}
+    return ([] if "PAN_CARD" in have else ["PAN card"]) + ([] if have & set(SECOND_ID) else ["Aadhaar, passport or driving licence"])
 MISMATCH_PERCENT = 15  # salary slips and the bank statement's credits further apart than this: the income is flagged
 
 
@@ -92,7 +99,7 @@ def problems(f: dict, applicant: dict, name: str | None) -> list[str]:
 def summarise(doc_type: str, f: dict, applicant: dict | str) -> dict:
     """The main information: whose document, which period, the monthly income it shows, and what differs from the customer's record."""
     applicant = {"full_name": applicant} if isinstance(applicant, str) else applicant
-    if doc_type in ("PAN_CARD", "AADHAAR_MASKED"):
+    if doc_type == "PAN_CARD" or doc_type in SECOND_ID:
         name = f.get("name")
         return {"kind": LABEL[doc_type], "name": name, "name_matches": name_matches(name, applicant["full_name"]), "issuer": None, "period": None,
                 "monthly_income": None, **{k: f[k] for k in ("dob", "pan") if f.get(k)}, "problems": problems(f, applicant, name)}

@@ -234,6 +234,7 @@ def view(row: dict) -> dict:
             # every problem the documents show, in one list: each document's own (name, date of birth, PAN) and the income across them
             "document_problems": [f"{(d['reading'] or {}).get('kind', d['doc_type'])}: {p}" for d in row.get("income_documents", [])
                                   for p in (d["reading"] or {}).get("problems", [])] + income_proof.cross_check(row.get("income_documents", [])),
+            "missing_id": income_proof.missing_id(row.get("income_documents", [])),
             "created_at": row["created_at"].isoformat(), "updated_at": row["updated_at"].isoformat()}
 
 
@@ -500,7 +501,7 @@ def recheck_credit(enquiry_id: UUID, body: Recheck, staff: Staff = Depends(requi
 
 
 @router.put("/enquiries/{enquiry_id}/documents", status_code=201)
-async def upload_income_proof(enquiry_id: UUID, request: Request, doc_type: Literal["ITR", "SALARY_SLIP", "BANK_STATEMENT", "PAN_CARD", "AADHAAR_MASKED"],
+async def upload_income_proof(enquiry_id: UUID, request: Request, doc_type: Literal["ITR", "SALARY_SLIP", "BANK_STATEMENT", "PAN_CARD", "AADHAAR_MASKED", "PASSPORT", "DRIVING_LICENCE"],
                               file_name: str = Query(min_length=1, max_length=200), staff: Staff = Depends(require_permission("enquiry.manage")),
                               conn=Depends(get_conn), storage=Depends(get_storage), deps=Depends(jobs.get_job_deps), today: date = Depends(get_today)):
     """Income proof (section 4): stored, read by the AI for its main figures, and those figures used for the enquiry's estimate. The raw
@@ -603,6 +604,9 @@ def convert_enquiry(enquiry_id: UUID, body: Convert, background: BackgroundTasks
             raise HTTPException(409, f"This enquiry is already {row['status']}")
         if row["version"] != body.expected_version:
             raise HTTPException(409, "The enquiry changed since you opened it. Reload it and try again.")
+        missing = income_proof.missing_id(conn.execute("SELECT doc_type FROM enquiry_documents WHERE enquiry_id = %s", (enquiry_id,)).fetchall())
+        if missing:
+            raise HTTPException(409, f"Upload the ID proof first: {' and '.join(missing)}.")
         ind = row["indicative"]
         rate_bp = int(round(Decimal(ind["rate_range_percent"][1]) * 100))  # requested at the top of the indicative range, confirmed at assessment
         inp = ind["inputs"]  # the draft's declared figures are frozen onto the application

@@ -33,6 +33,8 @@ FIELDS: dict[str, dict[str, tuple[str, str]]] = {
     "AADHAAR_MASKED": {"name": ("text", "name"), "dob": ("date", "date of birth"), "gender": ("gender", "gender"),
                        "aadhaar_masked": ("text", "masked Aadhaar number as printed, e.g. XXXX XXXX 1234"), "address": ("text", "address")},
     "PASSPORT": {"name": ("text", "name"), "dob": ("date", "date of birth"), "passport_number": ("text", "passport number"), "address": ("text", "address")},
+    "DRIVING_LICENCE": {"name": ("text", "name"), "dob": ("date", "date of birth"), "licence_number": ("text", "driving licence number"),
+                        "address": ("text", "address")},
     "VOTER_ID": {"name": ("text", "name"), "epic_number": ("text", "EPIC number"), "address": ("text", "address")},
     "SALARY_SLIP": {"employee_name": ("text", "employee name"), "employer": ("text", "employer"), "month": ("text", "pay month as YYYY-MM"),
                     "gross": ("amount", "gross monthly pay"), "deductions": ("amount", "total deductions"), "net": ("amount", "net monthly pay")},

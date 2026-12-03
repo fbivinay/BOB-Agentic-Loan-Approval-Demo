@@ -17,6 +17,6 @@ test('checkUpload goes by the extension when the browser gives no type', () => {
 })
 
 test('ACCEPTS matches the API', () => {
-  assert.deepEqual(ACCEPTS.ADDRESS_PROOF, ['AADHAAR_MASKED', 'PASSPORT', 'VOTER_ID'])
+  assert.deepEqual(ACCEPTS.ADDRESS_PROOF, ['AADHAAR_MASKED', 'PASSPORT', 'VOTER_ID', 'DRIVING_LICENCE'])
   assert.deepEqual(ACCEPTS.BANK_STATEMENT_6M, ['BANK_STATEMENT'])
 })

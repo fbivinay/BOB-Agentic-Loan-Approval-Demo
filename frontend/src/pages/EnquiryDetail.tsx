@@ -90,10 +90,11 @@ function Detail() {
             <ul className="mt-1 list-disc pl-5">{problems.map((p) => <li key={p}>{p}</li>)}</ul>
           </Banner>
         )}
+        {id && !!e.missing_id?.length && <Banner tone="watch">Still required before converting: {e.missing_id.join(' and ')}.</Banner>}
         {!id && e.indicative.income_check && <IncomeCheckResult check={e.indicative.income_check} customerId={e.applicant.customer_id} />}
         {docs.length > 0
           ? <ul className="divide-y divide-line">{docs.map((d) => <ReadingRow key={d.id} name={d.original_name} reading={d.reading} />)}</ul>
-          : <p className="text-sm text-muted-foreground">{id ? 'No PAN card or Aadhaar uploaded yet.' : 'No income proof uploaded yet.'}</p>}
+          : <p className="text-sm text-muted-foreground">{id ? 'No ID proof uploaded yet.' : 'No income proof uploaded yet.'}</p>}
         {uploading === (id ? 'id' : 'income') && <AiReviewing label={id ? 'the ID proof' : 'the income proof'} />}
         {editable && (
           <IncomePicker id={id} busy={!!uploading} onPick={async (type: IncomeType, file: File) => {
@@ -127,7 +128,7 @@ function Detail() {
               confirmLabel="Close enquiry"
               onConfirm={(reason) => run(() => api(`/enquiries/${e.id}/close`, { body: { expected_version: e.version, reason } }), { ok: 'Enquiry closed', onDone: reload })} />
             {can(me, 'application.intake') && (
-              <ConfirmDialog trigger={<Button><FileCheck2 /> Convert to application</Button>} title="Convert to a formal application"
+              <ConfirmDialog trigger={<Button disabled={!!e.missing_id?.length} title={e.missing_id?.length ? `Upload the ID proof first: ${e.missing_id.join(' and ')}` : undefined}><FileCheck2 /> Convert to application</Button>} title="Convert to a formal application"
                 body={<p>The customer has chosen to apply formally. This creates the application; documents, checks and assessment start from intake.</p>}
                 confirmLabel="Create application" onConfirm={convert} />
             )}

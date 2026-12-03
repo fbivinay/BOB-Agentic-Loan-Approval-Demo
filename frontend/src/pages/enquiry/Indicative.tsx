@@ -22,8 +22,9 @@ export function Indicative({ est, onRefreshCredit, refreshingCredit }: { est: Es
         <Figure label="EMI" value={!req.emi_range ? '—' : req.emi_range[0] === req.emi_range[1] ? inr(req.emi_range[0])
           : `${inr(req.emi_range[0])} – ${inr(req.emi_range[1])}`}
           note={req.tenure_months ? `for ${inr(req.amount)} over ${months(req.tenure_months)}` : undefined} />
-        {sized && <Figure label="Highest indicative amount" value={inr(est.indicative_max_amount)}
-          note={est.max_tenure_months ? `longest tenure ${months(est.max_tenure_months)}` : undefined} />}
+        {sized && <Figure label="Monthly income" value={est.income_used ? inr(est.income_used) : '—'}
+          note={est.inputs.document_income_source ? `from the ${est.inputs.document_income_source.toLowerCase()}`
+            : est.inputs.declared_net_income ? 'declared by the customer' : undefined} />}
       </FiguresPanel>
       {est.notes.length > 0 && (
         <ul className="list-disc space-y-1 pl-5 text-xs text-ink-2">

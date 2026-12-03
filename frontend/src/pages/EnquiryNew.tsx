@@ -14,7 +14,7 @@ import { checkApplicant, checkLoan, type ApplicantInput } from '@/lib/enquiryFor
 import { EMPLOYMENT } from '@/lib/documents'
 import type { CustomerHit, Enquiry, Indicative } from '@/lib/types'
 import { CreditScore } from '@/pages/enquiry/CreditScore'
-import { AiReviewing, INCOME_TYPES, IncomePicker, isId, type IncomeType } from '@/pages/enquiry/IncomeProof'
+import { AiReviewing, INCOME_TYPES, IncomePicker, isId, missingId, type IncomeType } from '@/pages/enquiry/IncomeProof'
 import { checkUpload } from '@/lib/upload'
 import { DocumentFields, emptyLoan, LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
 
@@ -71,7 +71,7 @@ function NewEnquiry() {
   // income proof chosen in section 4: uploaded and read by the AI right after the draft is saved
   const [proofs, setProofs] = useState<{ type: IncomeType; file: File }[]>([])
   const [progress, setProgress] = useState<string | null>(null)
-  const REQ: Record<IncomeType, string> = { ITR: 'ITR_2Y', SALARY_SLIP: 'SALARY_SLIPS_3M', BANK_STATEMENT: 'BANK_STATEMENT_6M', PAN_CARD: 'PAN_CARD', AADHAAR_MASKED: 'ADDRESS_PROOF' }
+  const REQ: Record<IncomeType, string> = { ITR: 'ITR_2Y', SALARY_SLIP: 'SALARY_SLIPS_3M', BANK_STATEMENT: 'BANK_STATEMENT_6M', PAN_CARD: 'PAN_CARD', AADHAAR_MASKED: 'ADDRESS_PROOF', PASSPORT: 'ADDRESS_PROOF', DRIVING_LICENCE: 'ADDRESS_PROOF' }
   // the files chosen in one section (ID proof, or income proof), each removable before saving
   const staged = (id: boolean) => proofs.some((p) => isId(p.type) === id) && (
     <ul className="divide-y divide-line rounded-lg border border-border">
@@ -142,7 +142,8 @@ function NewEnquiry() {
 
   async function submit() {
     const p = (mode === 'new' && checkApplicant(person, todayIST())) || (mode === 'existing' && !customer && 'Find and pick the customer first.') || checkLoan(loan)
-      || (!check && 'Check the CIBIL score first (section 3).') || null
+      || (!check && 'Check the CIBIL score first (section 3).')
+      || (missingId(proofs.map((x) => x.type)).length > 0 && `Add the ID proof (section 5): ${missingId(proofs.map((x) => x.type)).join(' and ')}.`) || null
     setProblem(p)
     if (p) return
     const body: Record<string, unknown> = { requested_amount: loan.amount, requested_tenure_months: Number(loan.tenure), documents_available: loan.docs }
@@ -291,7 +292,7 @@ function NewEnquiry() {
 
       <section className="card space-y-4">
         <h2 className="section-head">5. ID proof</h2>
-        <p className="text-sm text-muted-foreground">PAN card and masked Aadhaar. The AI checks the name, date of birth and PAN on them against the customer's details.</p>
+        <p className="text-sm text-muted-foreground">Required: the PAN card, and one of masked Aadhaar, passport or driving licence. The AI checks the name, date of birth and PAN on them against the customer's details.</p>
         {staged(true)}
         <IncomePicker id onPick={pick} busy={busy} />
       </section>

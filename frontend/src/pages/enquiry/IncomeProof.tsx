@@ -15,10 +15,16 @@ export const INCOME_TYPES = [
   { code: 'BANK_STATEMENT', label: 'Bank statement' },
   { code: 'PAN_CARD', label: 'PAN card' },
   { code: 'AADHAAR_MASKED', label: 'Aadhaar (masked)' },
+  { code: 'PASSPORT', label: 'Passport' },
+  { code: 'DRIVING_LICENCE', label: 'Driving licence' },
 ] as const
 export type IncomeType = (typeof INCOME_TYPES)[number]['code']
-/** PAN card and Aadhaar: the ID proof section; the rest is income proof. */
-export const isId = (code: string) => code === 'PAN_CARD' || code === 'AADHAAR_MASKED'
+/** The ID proof section: the PAN card (required) and one of masked Aadhaar, passport or driving licence (required). The rest is income proof. */
+export const SECOND_ID = ['AADHAAR_MASKED', 'PASSPORT', 'DRIVING_LICENCE']
+export const isId = (code: string) => code === 'PAN_CARD' || SECOND_ID.includes(code)
+/** What ID proof is still missing, from the kinds uploaded or chosen (the same rule the server applies before conversion). */
+export const missingId = (kinds: string[]) => [...(kinds.includes('PAN_CARD') ? [] : ['PAN card']),
+  ...(kinds.some((k) => SECOND_ID.includes(k)) ? [] : ['Aadhaar, passport or driving licence'])]
 
 /** What the AI read from one income document: just the main information. */
 export function ReadingRow({ name, reading }: { name: string; reading: IncomeReading | null }) {
