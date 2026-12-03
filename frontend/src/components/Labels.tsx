@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { AlertTriangle, Bot, Info } from 'lucide-react'
+import { AlertTriangle, Info } from 'lucide-react'
 import { Pill, StatusPill } from '@/components/StatusPill'
 import { METHOD_LABEL, type Tone } from '@/lib/status'
 import { cn } from '@/lib/utils'
@@ -8,7 +8,6 @@ import { cn } from '@/lib/utils'
 export function AiPill({ recommendation }: { recommendation: string | null | undefined }) {
   return (
     <span className="inline-flex flex-wrap items-center gap-1.5" title="AI recommendation, human decides">
-      <Bot className="size-3.5 text-ink-3" aria-hidden="true" />
       {recommendation ? <StatusPill status={recommendation} /> : <Pill>Not assessed yet</Pill>}
     </span>
   )
