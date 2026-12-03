@@ -38,7 +38,7 @@ router = APIRouter(tags=["applications"])
 # which physical documents satisfy each checklist requirement
 ACCEPTS = {
     "PHOTOGRAPH": {"PHOTOGRAPH"}, "PAN_CARD": {"PAN_CARD"},
-    "ADDRESS_PROOF": {"AADHAAR_MASKED", "PASSPORT", "VOTER_ID", "DRIVING_LICENCE"}, "SALARY_SLIPS_3M": {"SALARY_SLIP"}, "ITR_1Y": {"ITR"}, "ITR_2Y": {"ITR"},
+    "ADDRESS_PROOF": {"AADHAAR_MASKED", "PASSPORT", "DRIVING_LICENCE"}, "SALARY_SLIPS_3M": {"SALARY_SLIP"}, "ITR_1Y": {"ITR"}, "ITR_2Y": {"ITR"},
     "BUSINESS_PROOF": {"BUSINESS_PROOF"}, "PENSION_PROOF": {"PENSION_ORDER"}, "BANK_STATEMENT_6M": {"BANK_STATEMENT"},
     "SUPPORTING": {"EMPLOYMENT_PROOF", "OTHER"},  # optional extra evidence, never on the checklist
 }

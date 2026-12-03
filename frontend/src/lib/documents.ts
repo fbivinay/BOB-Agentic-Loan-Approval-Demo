@@ -1,7 +1,7 @@
 // The document checklist codes and labels, as in backend/app/policy/schemes/baroda_personal_loan.yaml (documents.required).
 export const DOC_REQUIREMENTS: { code: string; label: string }[] = [
   { code: 'PAN_CARD', label: 'PAN card' },
-  { code: 'ADDRESS_PROOF', label: 'Identity and address proof (masked Aadhaar, passport or voter ID)' },
+  { code: 'ADDRESS_PROOF', label: 'Second ID proof (masked Aadhaar, passport or driving licence)' },
   { code: 'ITR_2Y', label: 'Income tax returns for the last 2 years' },
   { code: 'BANK_STATEMENT_6M', label: 'Bank statement for the last 6 months of the account the income is credited to' },
   { code: 'SALARY_SLIPS_3M', label: 'Salary slips for the last 3 months' },

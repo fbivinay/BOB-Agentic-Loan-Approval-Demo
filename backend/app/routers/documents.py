@@ -36,6 +36,10 @@ class Resolve(BaseModel):
     note: str = Field(min_length=10, max_length=1000)
 
 
+class Accept(BaseModel):
+    note: str = Field(min_length=10, max_length=1000, description="what the person checked, kept with the record")
+
+
 class Attest(BaseModel):
     expected_version: int
     attestation: str = Field(min_length=20, max_length=1000)
@@ -108,7 +112,7 @@ def verify(app_id: UUID, doc_id: UUID, staff: Staff = Depends(require_permission
            store=Depends(get_ocr_store)):
     d = load_doc(conn, app_id, doc_id)
     fields = fields_of(conn, doc_id)
-    unconfirmed = [f["field"] for f in fields if f["source"] == "AI_EXTRACTED" and f["check_note"]]
+    unconfirmed = [f["field"] for f in fields if f["source"] == "AI_EXTRACTED" and f["check_note"] and f["value"] is not None]
     if unconfirmed:
         raise HTTPException(422, f"Confirm or correct the flagged fields first: {', '.join(unconfirmed)}")
     shown = " ".join(f["value"] or "" for f in fields if f["field"] in ("aadhaar_masked", "aadhaar_number"))
@@ -129,6 +133,27 @@ def verify(app_id: UUID, doc_id: UUID, staff: Staff = Depends(require_permission
         if found and app["status"] == "DOCS_PENDING":
             conn.execute("SELECT app_transition(%s, 'DISCREPANCY', %s, 'STAFF', %s, NULL)", (app_id, app["version"], staff.user_id))
     return {"document": doc_view(load_doc(conn, app_id, doc_id)), "discrepancies_opened": len(found), "application_status": load(conn, app_id)["status"]}
+
+
+@router.post("/applications/{app_id}/documents/{doc_id}/accept")
+def accept(app_id: UUID, doc_id: UUID, body: Accept, staff: Staff = Depends(require_permission("document.verify")), conn=Depends(get_conn),
+           store=Depends(get_ocr_store)):
+    """Verify and pass: the person checked a document the AI could not pass (a flagged value, or a difference from the application) and
+    accepts it as it is. The values shown are confirmed in the person's name, the document is verified, and each difference it raises is
+    recorded and resolved as accepted with the person's note. A full Aadhaar number is still refused (verify)."""
+    d = load_doc(conn, app_id, doc_id)
+    if d["status"] not in ("EXTRACTED", "NEEDS_MANUAL_REVIEW"):
+        raise HTTPException(409, "Only a document waiting for a person can be verified and passed")
+    fields = fields_of(conn, doc_id)
+    if not fields and d["doc_type"] != "PHOTOGRAPH":
+        raise HTTPException(422, "Nothing was read from this document: open Review and key its values in first")
+    flagged = {f["field"]: f["value"] for f in fields if f["source"] == "AI_EXTRACTED" and f["check_note"] and f["value"] is not None}
+    if flagged:
+        set_fields(app_id, doc_id, FieldValues(values=flagged), staff, conn, store)
+    verify(app_id, doc_id, staff, conn, store)
+    for x in conn.execute("SELECT id FROM discrepancies WHERE application_id = %s AND document_id = %s AND status = 'OPEN'", (app_id, doc_id)).fetchall():
+        resolve(app_id, x["id"], Resolve(resolution="ACCEPT", note=body.note.strip()), staff, conn)
+    return {"document": doc_view(load_doc(conn, app_id, doc_id)), "application_status": load(conn, app_id)["status"]}
 
 
 @router.post("/applications/{app_id}/documents/{doc_id}/reject")
