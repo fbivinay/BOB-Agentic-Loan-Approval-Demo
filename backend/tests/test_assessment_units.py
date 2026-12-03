@@ -80,6 +80,8 @@ def test_income_evidence_order_itr_then_slips_then_statement_then_bank_records()
     # 1. income tax returns first, the latest assessment year (whatever the upload order), divided by 12
     e = income_evidence(APP, None, [itr_new, itr_old, slip, stmt_doc])
     assert e["monthly"] == D("100000.00") and "2026-27" in e["source"]
+    mistyped = doc("ITR", gross_total_income=9000000, assessment_year="9999")  # never outranks a real year
+    assert income_evidence(APP, None, [itr_new, mistyped])["monthly"] == D("100000.00")
     # 2. then salary slips, before the statement
     slips = income_evidence(APP, None, [doc("SALARY_SLIP", net=60000, month="2026-09"), doc("SALARY_SLIP", net=62000, month="2026-10"), stmt_doc])
     assert (slips["monthly"], slips["months"]) == (D("61000.00"), 2)

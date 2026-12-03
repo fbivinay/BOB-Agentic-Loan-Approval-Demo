@@ -85,7 +85,10 @@ def income_evidence(app: dict, credit: dict | None, documents: list[dict]) -> di
     for d in documents:
         by_type.setdefault(d["doc_type"], []).append(d["fields"])
     num = lambda f, k: D(f[k]) if f.get(k) not in (None, "") else None  # noqa: E731
-    itr = [(str(f.get("assessment_year") or ""), n, num(f, "gross_total_income")) for n, f in enumerate(by_type.get("ITR", []))]
+    # an assessment year counts for ordering only in its printed form (2026-27); anything else ranks as unknown, so a mistyped "9999"
+    # can never pass for the latest return
+    year_of = lambda f: y if re.fullmatch(r"\d{4}-\d{2}", y := str(f.get("assessment_year") or "").strip()) else ""  # noqa: E731
+    itr = [(year_of(f), n, num(f, "gross_total_income")) for n, f in enumerate(by_type.get("ITR", []))]
     itr = [x for x in itr if x[2] is not None]
     if itr:
         year, _, gross = max(itr)  # the latest assessment year; with none printed, the last one filed
