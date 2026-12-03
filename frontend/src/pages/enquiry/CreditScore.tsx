@@ -56,7 +56,7 @@ export function CreditScore({ est, onRefresh, refreshing }: { est: Indicative; o
     <div className="card space-y-3">
       <div className="flex items-start justify-between gap-3">
         <span>
-          <span className="block text-sm font-medium">Credit score</span>
+          <span className="block text-sm font-medium">CIBIL-style score</span>
           {credit && <span className="block text-xs text-muted-foreground">Last checked {dateIN(checked)}</span>}
         </span>
         {onRefresh && (
