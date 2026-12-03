@@ -9,7 +9,7 @@
 # `segment_overrides` replace a common value for specific segments; anything not overridden uses the common value of this scheme only.
 
 scheme: baroda_personal_loan
-version: 10
+version: 11
 title: Baroda Personal Loan (standard), demo parameters
 disclaimer: >-
   Demo parameters only. Not Bank of Baroda policy, rates or authorization structure. Synthetic data.
@@ -92,6 +92,12 @@ parameters:
     value: 50
     confidence: DEMO_ASSUMPTION
     note: Existing obligations plus the new EMI, as a share of verified net income.
+  foir.max_percent_no_score:
+    value: 40
+    confidence: DEMO_ASSUMPTION
+    note: >-
+      Repayment capacity limit when the applicant has no credit score (shown as -1): the loan is given only if all EMIs, existing and this
+      one, stay within this share of net monthly income. Priced at the no-score rate.
   income.min_evidence_months:
     value: 3
     confidence: DEMO_ASSUMPTION

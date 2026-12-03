@@ -1,6 +1,6 @@
 # Gate B: Demo Parameter Sheet (Standard Baroda Personal Loan)
 
-Generated from `backend/app/policy/schemes/baroda_personal_loan.yaml`. Rule set **baroda_personal_loan #10 (82f59168549f)**. Do not edit by hand: run `scripts/generate_parameter_sheet.py`.
+Generated from `backend/app/policy/schemes/baroda_personal_loan.yaml`. Rule set **baroda_personal_loan #11 (a2193f93ca65)**. Do not edit by hand: run `scripts/generate_parameter_sheet.py`.
 
 **Every value is a `DEMO_ASSUMPTION`.** Nothing has been verified against an official Bank of Baroda document, and nothing here is Bank of Baroda policy. The last column shows what unverified search excerpts said, for comparison only. The engine never reads that column, and the loader rejects any value labelled `UNVERIFIED_CANDIDATE`.
 
@@ -21,6 +21,7 @@ Status: **Gate B closed on 26 Nov 2026** on the project owner's instruction to f
 | `tenure.step_months` | 12 | DEMO_ASSUMPTION | Tenure options offered in an enquiry. |  |
 | `income.min_net_monthly` | 15,000 | DEMO_ASSUMPTION | Lowest verified net monthly income, rupees. |  |
 | `foir.max_percent` | 50 | DEMO_ASSUMPTION | Existing obligations plus the new EMI, as a share of verified net income. |  |
+| `foir.max_percent_no_score` | 40 | DEMO_ASSUMPTION | Repayment capacity limit when the applicant has no credit score (shown as -1): the loan is given only if all EMIs, existing and this one, stay within this share of net monthly income. Priced at the no-score rate. |  |
 | `income.min_evidence_months` | 3 | DEMO_ASSUMPTION | Months of income credits needed to treat income as verified (established history). |  |
 | `income.evidence_tolerance_percent` | 15 | DEMO_ASSUMPTION | Observed income may differ from declared income by this much before the case is referred as inconsistent. |  |
 | `bureau.min_score` | 650 | DEMO_ASSUMPTION | Applied only when a bureau score exists. A missing score is never a failure. | aggregators only: 650 to 750 (no official figure found) |
@@ -73,3 +74,4 @@ Status: **Gate B closed on 26 Nov 2026** on the project owner's instruction to f
 5. **APR shown nominal annualised** (monthly IRR x 12) with the effective annual rate beside it, both labelled on the KFS.
 6. **Required documents added** (`documents.required`), by employment type, with the two waivers an existing customer earns: current KYC, and income credited to their Bank of Baroda account.
 7. **Income proof (version 10)**: income tax returns for the last two years first; otherwise a six-month statement of the account the income is credited to, with salary slips for the last three months alongside it when the customer has them. The statement is not needed when staff tick that the income is credited to the customer's Bank of Baroda account: being an existing customer does not mean the salary is paid in here, so the bank's own salary records count only when ticked.
+8. **No credit score (version 11)**: an applicant without a credit score (shown as -1) is priced at the no-score rate and given a loan only if all EMIs, existing and the new one, stay within 40% of net income (`foir.max_percent_no_score`), against 50% for an applicant with a score. The enquiry now shows the credit score from this month's credit profile, so the rate is one figure, not a range.

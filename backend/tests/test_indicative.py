@@ -25,8 +25,8 @@ def codes(docs: list) -> set:
 
 def test_every_estimate_is_labelled_not_an_offer_and_names_its_policy():
     e = ind.estimate(RS, inp())
-    assert "not a loan offer" in e["disclaimer"].lower() and "no credit bureau check" in e["disclaimer"].lower()
-    assert e["policy"].startswith("baroda_personal_loan #10")
+    assert "not a loan offer" in e["disclaimer"].lower() and "credit profile" in e["disclaimer"].lower()
+    assert e["policy"].startswith("baroda_personal_loan #11")
 
 
 def test_the_estimate_takes_no_bureau_or_external_check_input():
@@ -117,3 +117,29 @@ def test_the_bank_salary_record_counts_only_when_ticked():
 
 def test_estimates_are_deterministic():
     assert ind.estimate(RS, inp()) == ind.estimate(RS, inp())
+
+
+def test_a_known_credit_score_gives_one_rate_and_the_band_table():
+    good = ind.estimate(RS, inp(credit={"score": 772, "history_status": "ESTABLISHED"}))
+    assert good["rate_range_percent"] == ["10.50", "10.50"] and good["credit"]["score"] == 772 and good["foir_limit_percent"] == 50
+    assert [(r["label"], r["rate_percent"]) for r in good["rate_table"]] == [
+        ("750 or more", "10.50"), ("700 to 749", "11.50"), ("650 to 699", "13.00"), ("Below 650", None), ("No credit score (-1)", "12.00")]
+    assert ind.estimate(RS, inp(credit={"score": 712, "history_status": "ESTABLISHED"}))["rate_range_percent"] == ["11.50", "11.50"]
+    low = ind.estimate(RS, inp(credit={"score": 610, "history_status": "ESTABLISHED"}))
+    assert not low["likely_eligible"] and any("below the minimum of 650" in n for n in low["notes"])
+    ntb = ind.estimate(RS, inp(bank_relationship="NTB", credit={"score": 772, "history_status": "ESTABLISHED"}))
+    assert ntb["rate_range_percent"] == ["11.50", "11.50"] and ntb["rate_table"][0]["rate_percent"] == "11.50"  # the new-to-bank premium
+
+
+def test_no_credit_score_is_minus_one_and_must_fit_within_40_percent_of_income():
+    base = dict(declared_net_income=D(60000), observed_income=D(60000), other_lender_emi=D(0), bob_emi_total=D(23000), requested_amount=D(100000))
+    scored = ind.estimate(RS, inp(**base, credit={"score": 760, "history_status": "ESTABLISHED"}))
+    none = ind.estimate(RS, inp(**base, credit={"score": None, "history_status": "NO_HISTORY"}))
+    assert none["credit"]["score"] == -1 and none["foir_limit_percent"] == 40 and none["rate_range_percent"] == ["12.00", "12.00"]
+    # EMIs of 23,000 on 60,000 is 38%: room under 50% (7,000 a month) but only 1,000 under 40%, too little for the minimum loan
+    assert scored["likely_eligible"] and D(scored["indicative_max_amount"]) > D(200000)
+    assert not none["likely_eligible"] and D(none["indicative_max_amount"]) < D(50000)
+    assert any("within 40% of income" in n for n in none["notes"])
+    # not checked (a new-to-bank person without a PAN): the declared history decides, as before
+    unchecked = ind.estimate(RS, inp(credit=None))
+    assert unchecked["credit"] is None and unchecked["rate_range_percent"] == ["10.50", "13.00"] and unchecked["foir_limit_percent"] == 50

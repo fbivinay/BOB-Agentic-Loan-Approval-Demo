@@ -72,6 +72,12 @@ class RuleSet:
     def raw(self, name: str) -> dict:
         return self.content["parameters"][name]
 
+    def foir_no_score(self, segment: str) -> tuple[int, str]:
+        """The repayment-capacity limit (percent) for an applicant without a credit score, and the parameter it came from. Rule sets
+        before version 11 have no separate limit, so the general one applies to them."""
+        name = "foir.max_percent_no_score" if "foir.max_percent_no_score" in self.content["parameters"] else "foir.max_percent"
+        return self.param(name, segment).value, name
+
 
 def validate(content: dict) -> RuleSet:
     if "UNVERIFIED_CANDIDATE" in json.dumps(content):

@@ -14,7 +14,7 @@ from app.policy.engine import SALARIED, age_on
 from app.policy.ruleset import RuleSet
 
 D = Decimal
-DISCLAIMER = ("Indicative estimate, not a loan offer. Based on declared details and the bank's own records only; no credit bureau check has been made.")
+DISCLAIMER = ("Indicative estimate, not a loan offer. Based on declared details, the bank's own records and this month's credit profile.")
 
 
 @dataclass(frozen=True)
@@ -37,15 +37,60 @@ class EnquiryInput:
     is_staff: bool = False
     is_nri: bool = False
     documents_available: frozenset[str] = field(default_factory=frozenset)
+    # the credit check made at the enquiry (this month's credit profile for the PAN): {"score": int | None, "history_status": ...}.
+    # None when it could not be made (a new-to-bank person without a PAN): then the declared history decides, as before.
+    credit: dict | None = None
+
+
+def no_score(i: EnquiryInput) -> bool:
+    return i.credit is not None and i.credit.get("score") is None
 
 
 def segment(i: EnquiryInput) -> str:
-    h = {"ESTABLISHED": "EST", "LIMITED": "THIN", "NONE": "NTC"}.get(i.declared_credit_history, "EST")
+    if i.credit is not None:  # the credit check, not the declaration
+        h = {"ESTABLISHED": "EST", "THIN": "THIN", "NO_HISTORY": "NTC"}.get(i.credit.get("history_status"), "EST")
+    else:
+        h = {"ESTABLISHED": "EST", "LIMITED": "THIN", "NONE": "NTC"}.get(i.declared_credit_history, "EST")
     return f"{i.bank_relationship}_{h}"
+
+
+def _priced(rs: RuleSet, i: EnquiryInput, bp: int) -> int:
+    """A band rate with the new-to-bank premium, kept inside the scheme's rate limits."""
+    seg = segment(i)
+    if i.bank_relationship == "NTB":
+        bp += int(rs.param("pricing.ntb_premium_bp", seg).value)
+    return min(max(bp, int(rs.param("pricing.min_rate_bp", seg).value)), int(rs.param("pricing.max_rate_bp", seg).value))
+
+
+def rate_table(rs: RuleSet, i: EnquiryInput) -> list[dict]:
+    """The price of each credit-score band for this customer (the new-to-bank premium included), below the minimum not eligible, and
+    the no-score row (-1) with its income limit."""
+    seg = segment(i)
+    minimum = rs.param("bureau.min_score", seg).value
+    rows, upper = [], None
+    for b in rs.param("pricing.score_bands", seg).value:  # highest band first (checked when the rule set is loaded)
+        if b["min_score"] < minimum:
+            break
+        rows.append({"label": f"{b['min_score']} or more" if upper is None else f"{b['min_score']} to {upper - 1}", "min": b["min_score"],
+                     "max": None if upper is None else upper - 1, "rate_percent": f"{_priced(rs, i, int(b['rate_bp'])) / 100:.2f}"})
+        upper = b["min_score"]
+    rows.append({"label": f"Below {minimum}", "min": 0, "max": minimum - 1, "rate_percent": None})
+    limit, _ = rs.foir_no_score(seg)
+    rows.append({"label": "No credit score (-1)", "min": -1, "max": -1, "rate_percent": f"{_priced(rs, i, int(rs.param('pricing.no_score_rate_bp', seg).value)) / 100:.2f}",
+                 "note": f"only if all EMIs stay within {limit}% of income"})
+    return rows
 
 
 def rate_range(rs: RuleSet, i: EnquiryInput) -> tuple[int, int, str]:
     seg = segment(i)
+    if i.credit is not None:  # the score is known: one rate, not a range
+        score = i.credit.get("score")
+        if score is None:
+            r = _priced(rs, i, int(rs.param("pricing.no_score_rate_bp", seg).value))
+            return r, r, "no credit score: priced at the no-score rate"
+        band = next(b for b in rs.param("pricing.score_bands", seg).value if score >= b["min_score"])
+        r = _priced(rs, i, int(band["rate_bp"]))
+        return r, r, f"credit score {score}"
     bands = rs.param("pricing.score_bands", seg).value
     eligible_bands = [b["rate_bp"] for b in bands if b["min_score"] >= rs.param("bureau.min_score", seg).value]
     if i.declared_credit_history == "NONE":
@@ -139,7 +184,14 @@ def estimate(rs: RuleSet, i: EnquiryInput) -> dict:
         notes.append(f"Net income below {V('income.min_net_monthly'):,} a month: not eligible at present.")
     obligations = i.other_lender_emi + (i.bob_emi_total or D(0))
     lo, hi, basis = rate_range(rs, i)
-    room = max(D(0), income * D(V("foir.max_percent")) / 100 - obligations)
+    score = (i.credit or {}).get("score")
+    if score is not None and score < V("bureau.min_score"):
+        notes.append(f"Credit score {score} is below the minimum of {V('bureau.min_score')}: not eligible under this scheme.")
+    # without a credit score the loan must fit a lower share of income
+    foir = rs.foir_no_score(seg)[0] if no_score(i) else V("foir.max_percent")
+    if no_score(i):
+        notes.append(f"No credit score: a loan is possible only if all EMIs, including this one, stay within {foir}% of income.")
+    room = max(D(0), income * D(foir) / 100 - obligations)
     ceiling = min(D(V("loan.max_amount")), income * V("loan.max_income_multiple"))
     step = V("loan.amount_step")
 
@@ -151,7 +203,7 @@ def estimate(rs: RuleSet, i: EnquiryInput) -> dict:
     tenure = min(max(i.requested_tenure_months, V("tenure.min_months")), max(allowed)) if allowed else None
     for_request = (min(i.requested_amount, amount(tenure)) / step).to_integral_value(ROUND_FLOOR) * step if tenure else D(0)
     if best < V("loan.min_amount") and allowed and income >= V("income.min_net_monthly"):
-        notes.append(f"Existing EMIs of {obligations:,.0f} leave too little room under the {V('foir.max_percent')}% limit for the minimum loan of {V('loan.min_amount'):,}.")
+        notes.append(f"Existing EMIs of {obligations:,.0f} leave too little room under the {foir}% limit for the minimum loan of {V('loan.min_amount'):,}.")
     if tenure and for_request < i.requested_amount and for_request >= V("loan.min_amount"):
         notes.append(f"The requested {i.requested_amount:,.0f} is above the indicative limit for {tenure} months; about {for_request:,.0f} looks possible.")
     emi_lo = finance.emi(for_request, lo, tenure) if for_request >= V("loan.min_amount") and tenure else None
@@ -162,6 +214,10 @@ def estimate(rs: RuleSet, i: EnquiryInput) -> dict:
         "likely_eligible": eligible_now, "notes": notes,
         "income_used": str(income.quantize(D("1"))), "existing_emis": str(obligations.quantize(D("1"))),
         "rate_range_percent": [f"{lo / 100:.2f}", f"{hi / 100:.2f}"], "rate_basis": basis,
+        # the credit check: score -1 means checked and no score; None means not checked (no PAN)
+        "credit": None if i.credit is None else {"score": -1 if score is None else score, "history_status": i.credit.get("history_status"),
+                                                 "source": i.credit.get("source"), "checked_for": i.credit.get("period_start")},
+        "rate_table": rate_table(rs, i), "foir_limit_percent": foir,
         "tenure_options_months": options, "max_tenure_months": max(allowed) if allowed else None,
         "indicative_max_amount": str(best), "indicative_by_tenure": {str(t): str(a) for t, a in by_tenure.items()},
         "requested": {"amount": str(i.requested_amount), "tenure_months": i.requested_tenure_months},

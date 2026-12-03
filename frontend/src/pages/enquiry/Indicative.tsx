@@ -1,37 +1,33 @@
 import { CheckCircle2, CircleDashed, MinusCircle } from 'lucide-react'
 import { Figure, FiguresPanel } from '@/components/Figure'
-import { Pill } from '@/components/StatusPill'
 import { inr, months } from '@/lib/format'
 import type { Indicative as Est } from '@/lib/types'
+import { CreditScore } from '@/pages/enquiry/CreditScore'
 
 /** The indicative check: never a decision. The formal assessment decides. */
 export function Indicative({ est }: { est: Est }) {
   const req = est.indicative_for_request
   const has = (code: string) => est.documents.available.some((a) => a.code === code)
+  const [lo, hi] = est.rate_range_percent
+  const oneRate = lo === hi
   return (
     <section className="space-y-4">
       <FiguresPanel cols={4}>
         <Figure label="Looks possible for this request" value={inr(req.amount)} note={req.tenure_months ? `over ${months(req.tenure_months)}` : 'no tenure fits'} />
-        <Figure label="Indicative EMI" value={req.emi_range ? `${inr(req.emi_range[0])} – ${inr(req.emi_range[1])}` : '—'} />
-        <Figure label="Rate range" value={`${est.rate_range_percent[0]}% – ${est.rate_range_percent[1]}%`} />
+        <Figure label="Indicative EMI" value={!req.emi_range ? '—' : req.emi_range[0] === req.emi_range[1] ? inr(req.emi_range[0])
+          : `${inr(req.emi_range[0])} – ${inr(req.emi_range[1])}`} />
+        {/* one rate once the credit score is known; a range when it could not be checked */}
+        <Figure label={oneRate ? 'Rate' : 'Rate range'} value={oneRate ? `${lo}%` : `${lo}% – ${hi}%`} />
         <Figure label="Highest indicative amount" value={inr(est.indicative_max_amount)}
           note={est.max_tenure_months ? `longest tenure ${months(est.max_tenure_months)}` : undefined} />
       </FiguresPanel>
+      {est.notes.length > 0 && (
+        <ul className="list-disc space-y-1 pl-5 text-xs text-ink-2">
+          {est.notes.map((n) => <li key={n}>{n}</li>)}
+        </ul>
+      )}
       <div className="grid grid-cols-2 gap-4">
-        <div className="card space-y-2">
-          <p className="text-sm font-medium">How it was worked out</p>
-          <dl className="grid grid-cols-2 gap-y-1 text-xs">
-            <dt className="text-muted-foreground">Monthly income used</dt><dd className="tabular">{inr(est.income_used)}</dd>
-            <dt className="text-muted-foreground">Existing EMIs</dt><dd className="tabular">{inr(est.existing_emis)}</dd>
-            <dt className="text-muted-foreground">Segment</dt><dd className="font-mono">{est.segment_hint}</dd>
-            <dt className="text-muted-foreground">Figures</dt><dd><Pill>Assumption</Pill></dd>
-          </dl>
-          {est.notes.length > 0 && (
-            <ul className="list-disc space-y-1 pl-4 text-xs text-ink-2">
-              {est.notes.map((n) => <li key={n}>{n}</li>)}
-            </ul>
-          )}
-        </div>
+        <CreditScore est={est} />
         <div className="card space-y-2">
           <p className="text-sm font-medium">Documents</p>
           <ul className="space-y-1.5 text-xs">

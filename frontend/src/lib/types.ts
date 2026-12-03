@@ -20,6 +20,10 @@ export type Indicative = {
   indicative_by_tenure: Record<string, string>
   requested: { amount: string; tenure_months: number }
   indicative_for_request: { amount: string; tenure_months: number | null; emi_range: [string, string] | null }
+  // the credit check at the enquiry: score -1 = checked, no score; null = not checked (no PAN). Absent on enquiries saved before rule set v11
+  credit?: { score: number; history_status: string | null; source: string | null; checked_for: string | null } | null
+  rate_table?: { label: string; min: number; max: number | null; rate_percent: string | null; note?: string }[]
+  foir_limit_percent?: number
   // any_of: each group needs one of its options; optional: accepted, never required (both absent on enquiries saved before rule set v10)
   documents: { required: DocItem[]; any_of?: DocGroup[]; optional?: DocItem[]; waived: DocItem[]; available: DocItem[]; missing: DocItem[] }
   inputs: {

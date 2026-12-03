@@ -39,7 +39,7 @@ def statuses(a) -> dict:
 
 # ---------------------------------------------------------------- rule set invariants
 def test_the_shipped_rule_set_loads_and_every_value_is_labelled():
-    assert RS.scheme == "baroda_personal_loan" and RS.version == 10
+    assert RS.scheme == "baroda_personal_loan" and RS.version == 11
     params = RS.content["parameters"]
     labels = {p["confidence"] for p in params.values()} | {p["confidence"] for o in RS.content["segment_overrides"].values() for p in o.values()}
     assert labels == {"DEMO_ASSUMPTION", "VERIFIED"}
@@ -315,7 +315,7 @@ def test_results_are_deterministic_and_serialisable():
     a, b = e.evaluate(RS, good("NTB_THIN")), e.evaluate(RS, good("NTB_THIN"))
     assert json.dumps(a.to_dict(), sort_keys=True) == json.dumps(b.to_dict(), sort_keys=True)
     d = a.to_dict()
-    assert d["recommendation"] in (e.REC_OK, e.REC_REFER, e.REC_NO) and d["policy"].startswith("baroda_personal_loan #10")
+    assert d["recommendation"] in (e.REC_OK, e.REC_REFER, e.REC_NO) and d["policy"].startswith("baroda_personal_loan #11")
 
 
 # ---------------------------------------------------------------- invariants over many random cases
@@ -392,3 +392,24 @@ def test_the_gate_b_parameter_sheet_matches_the_rule_set():
     import generate_parameter_sheet as g
 
     assert (root / "docs" / "GATE_B_PARAMETER_SHEET.md").read_text(encoding="utf-8") == g.build(), "regenerate with scripts/generate_parameter_sheet.py"
+
+
+# ---------------------------------------------------------------- no credit score: the loan must fit within 40% of income
+def test_without_a_credit_score_the_loan_must_fit_within_40_percent_of_income():
+    # obligations of 23,000 on 60,000 income is 38%: within 50% there is room for a loan, within 40% too little for the minimum
+    heavy = dict(existing_monthly_obligations=D(23000), requested_amount=D(100000))
+    scored = e.evaluate(RS, good("ETB_EST", **heavy))
+    assert statuses(scored)["R10"] == PASS
+    none = e.evaluate(RS, good("ETB_THIN", bureau_score=None, **heavy))
+    r10 = next(x for x in none.rules if x.id == "R10")
+    assert r10.status == FAIL and "40% limit for an applicant without a credit score" in r10.message and r10.details["foir_limit_percent"] == 40
+    # a light borrower without a score is still lent to, and stays within 40%
+    light = e.evaluate(RS, good("ETB_THIN", bureau_score=None))
+    assert light.recommendation == e.REC_OK and light.figures["foir_after_percent"] <= D(40)
+
+
+def test_rule_sets_before_version_11_keep_the_general_limit_for_no_score():
+    content = copy.deepcopy(RS.content)
+    del content["parameters"]["foir.max_percent_no_score"]
+    old = r.validate(content | {"version": 10})
+    assert old.foir_no_score("ETB_NTC") == (50, "foir.max_percent")

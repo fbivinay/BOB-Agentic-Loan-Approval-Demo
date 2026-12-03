@@ -99,6 +99,25 @@ def bank_facts(c: dict) -> dict:
             "kyc_status": c.get("kyc_status"), "home_branch_name": c.get("home_branch_name"), "customer_since": str(c.get("customer_since"))}
 
 
+def credit_check(conn, lakehouse, today: date, *, customer_id: str | None = None, pan: str | None = None, date_of_birth=None) -> dict | None:
+    """This month's credit profile for the applicant's PAN, the same one the formal assessment will read (credit_profile: one per PAN
+    per month, created on first use). None when no check can be made: a new-to-bank person without a PAN, a PAN whose bureau record
+    belongs to someone with another date of birth, or the records being unreachable (the enquiry is still saved, without a score)."""
+    from app import credit_profile
+
+    try:
+        record = lakehouse.credit_record(customer_id=customer_id) if customer_id else lakehouse.credit_record(pan=pan) if pan else None
+        pan = pan or (record or {}).get("pan")
+        if not pan:
+            return None
+        if record is not None and date_of_birth is not None and str(record.get("date_of_birth")) != str(date_of_birth):
+            return None  # someone else's PAN: no profile is read or created for it
+        p = credit_profile.get_or_create(conn, pan, today, record)
+    except Exception:  # noqa: BLE001  the lakehouse or bureau stand-in is unreachable: the enquiry goes on without a score
+        return None
+    return {"score": p["score"], "history_status": p["history_status"], "source": p["source"], "period_start": p["period_start"]}
+
+
 def compute(rs, applicant: dict, inputs: dict, today: date) -> dict:
     f = inputs.get("bank_facts") or {}
     known = {d["code"] for d in rs.param("documents.required", "ETB_EST").value}
@@ -112,7 +131,8 @@ def compute(rs, applicant: dict, inputs: dict, today: date) -> dict:
         as_of=today, bob_emi_total=Decimal(f["bob_emi_total"]) if f else None, observed_income=Decimal(f["observed_income"]) if f.get("observed_income") else None,
         observed_income_months=f.get("observed_income_months"), kyc_current=bool(f.get("kyc_current")),
         income_at_bob=applicant["bank_relationship"] == "ETB" and bool(inputs.get("income_credited_here")),
-        is_staff=bool(applicant["is_staff"]), is_nri=applicant["residency_status"] == "NRI", documents_available=frozenset(inputs["documents_available"])))
+        is_staff=bool(applicant["is_staff"]), is_nri=applicant["residency_status"] == "NRI", documents_available=frozenset(inputs["documents_available"]),
+        credit=inputs.get("credit")))
     est["inputs"] = inputs
     return est
 
@@ -172,9 +192,12 @@ def create_enquiry(body: EnquiryCreate, staff: Staff = Depends(require_permissio
             raise HTTPException(422, "A new-to-bank customer has no Bank of Baroda account for the income to be credited to")
     if applicant["date_of_birth"] >= today:
         raise HTTPException(422, "date of birth must be in the past")
+    # the credit score, once everything else is accepted (a check is recorded for the PAN)
+    credit = (credit_check(conn, lakehouse, today, customer_id=body.customer_id) if body.customer_id
+              else credit_check(conn, lakehouse, today, pan=body.applicant.pan, date_of_birth=body.applicant.date_of_birth))
     inputs = {"declared_net_income": str(income), "declared_credit_history": body.declared_credit_history, "other_lender_emi": str(body.other_lender_emi),
               "requested_amount": str(body.requested_amount), "requested_tenure_months": body.requested_tenure_months,
-              "documents_available": sorted(set(body.documents_available)), "bank_facts": facts, "income_credited_here": body.income_credited_here}
+              "documents_available": sorted(set(body.documents_available)), "bank_facts": facts, "income_credited_here": body.income_credited_here, "credit": credit}
     est = compute(rs, applicant, inputs, today)
     with staff_tx(conn, staff.user_id, staff.role):
         if body.customer_id:

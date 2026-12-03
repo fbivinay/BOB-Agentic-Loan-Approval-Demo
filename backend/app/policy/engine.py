@@ -242,7 +242,9 @@ def evaluate(rs: RuleSet, case: Case) -> Assessment:
 
     # ---- pricing and capacity (figures; rule R10 judges them)
     rate_bp, band = rate_for(rs, case)
-    foir_cap = D(V("foir.max_percent")) / 100
+    # without a credit score the loan must fit a lower limit (foir.max_percent_no_score, from rule set v11)
+    foir_pct, foir_param = rs.foir_no_score(seg) if case.bureau_score is None else (V("foir.max_percent"), "foir.max_percent")
+    foir_cap = D(foir_pct) / 100
     emi_room = max(D(0), income_used * foir_cap - case.existing_monthly_obligations)
     step, lo_amt, hi_amt = V("loan.amount_step"), D(V("loan.min_amount")), D(V("loan.max_amount"))
     ceiling = min(hi_amt, income_used * V("loan.max_income_multiple"))
@@ -258,21 +260,22 @@ def evaluate(rs: RuleSet, case: Case) -> Assessment:
     foir_after = ((case.existing_monthly_obligations + rec_emi) * 100 / income_used).quantize(D("0.1")) if income_used > 0 else None
 
     # ---- R10 repayment capacity (FOIR) and loan size
+    limit_why = " for an applicant without a credit score" if case.bureau_score is None and foir_param != "foir.max_percent" else ""
     if not allowed:
-        add("R10", "Repayment capacity (FOIR)", SKIPPED, ["foir.max_percent"], "Skipped: no allowed tenure (see age at maturity).")
+        add("R10", "Repayment capacity (FOIR)", SKIPPED, [foir_param], "Skipped: no allowed tenure (see age at maturity).")
     elif best_eligible < lo_amt:
-        add("R10", "Repayment capacity (FOIR)", FAIL, ["foir.max_percent", "loan.min_amount"],
-            f"After existing obligations of {case.existing_monthly_obligations:,.0f}, the {V('foir.max_percent')}% limit leaves room for at most {best_eligible:,.0f}, below the minimum loan of {lo_amt:,.0f}.",
-            emi_room=emi_room.quantize(D('0.01')), max_eligible=best_eligible)
+        add("R10", "Repayment capacity (FOIR)", FAIL, [foir_param, "loan.min_amount"],
+            f"After existing obligations of {case.existing_monthly_obligations:,.0f}, the {foir_pct}% limit{limit_why} leaves room for at most {best_eligible:,.0f}, below the minimum loan of {lo_amt:,.0f}.",
+            emi_room=emi_room.quantize(D('0.01')), max_eligible=best_eligible, foir_limit_percent=foir_pct)
     elif rec_amount < lo_amt:
-        add("R10", "Repayment capacity (FOIR)", FAIL, ["foir.max_percent", "loan.min_amount"], f"The requested loan cannot be sized within the limits.")
+        add("R10", "Repayment capacity (FOIR)", FAIL, [foir_param, "loan.min_amount"], f"The requested loan cannot be sized within the limits.")
     elif rec_amount < case.requested_amount:
-        add("R10", "Repayment capacity (FOIR)", PASS, ["foir.max_percent"],
-            f"Requested {case.requested_amount:,.0f} is above what the {V('foir.max_percent')}% limit allows; {rec_amount:,.0f} is recommended instead. FOIR after the loan: {foir_after}%.",
-            requested=case.requested_amount, recommended=rec_amount, foir_after_percent=foir_after)
+        add("R10", "Repayment capacity (FOIR)", PASS, [foir_param],
+            f"Requested {case.requested_amount:,.0f} is above what the {foir_pct}% limit{limit_why} allows; {rec_amount:,.0f} is recommended instead. FOIR after the loan: {foir_after}%.",
+            requested=case.requested_amount, recommended=rec_amount, foir_after_percent=foir_after, foir_limit_percent=foir_pct)
     else:
-        add("R10", "Repayment capacity (FOIR)", PASS, ["foir.max_percent"], f"Requested {rec_amount:,.0f} fits; FOIR after the loan would be {foir_after}% against a limit of {V('foir.max_percent')}%.",
-            requested=case.requested_amount, foir_after_percent=foir_after)
+        add("R10", "Repayment capacity (FOIR)", PASS, [foir_param], f"Requested {rec_amount:,.0f} fits; FOIR after the loan would be {foir_after}% against a limit of {foir_pct}%{limit_why}.",
+            requested=case.requested_amount, foir_after_percent=foir_after, foir_limit_percent=foir_pct)
 
     # ---- R11 identity and KYC
     problems = []
