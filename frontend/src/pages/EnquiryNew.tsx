@@ -67,6 +67,7 @@ function NewEnquiry() {
     }
     if (mode === 'existing') {
       body.customer_id = customer!.customer_id
+      body.income_credited_here = loan.incomeHere
       if (loan.income) body.declared_net_income = loan.income
     } else {
       body.applicant = {
@@ -172,7 +173,8 @@ function NewEnquiry() {
 
       <section className="card space-y-4">
         <h2 className="section-head">2. What they are asking for</h2>
-        <LoanFields value={loan} onChange={setLoan} incomeLabel={mode === 'existing' ? 'Declared monthly net income (₹, optional)' : undefined} disabled={busy} />
+        <LoanFields value={loan} onChange={setLoan} incomeLabel={mode === 'existing' ? 'Declared monthly net income (₹, optional)' : undefined}
+          existingCustomer={mode === 'existing'} disabled={busy} />
       </section>
 
       {problem && <Banner tone="problem">{problem}</Banner>}

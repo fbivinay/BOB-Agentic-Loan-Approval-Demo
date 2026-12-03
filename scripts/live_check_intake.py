@@ -28,7 +28,7 @@ from app.storage import BUCKET  # noqa: E402
 from live_check_enquiry import token  # noqa: E402
 
 OUT = ROOT / "data" / "out"
-REQUIREMENT = {"PAN_CARD": "PAN_CARD", "AADHAAR_MASKED": "ADDRESS_PROOF", "SALARY_SLIP": "SALARY_SLIPS_3M", "ITR": "ITR_1Y", "BANK_STATEMENT": "BANK_STATEMENT_6M"}
+REQUIREMENT = {"PAN_CARD": "PAN_CARD", "AADHAAR_MASKED": "ADDRESS_PROOF", "SALARY_SLIP": "SALARY_SLIPS_3M", "ITR": "ITR_2Y", "BANK_STATEMENT": "BANK_STATEMENT_6M"}
 MIME = {"pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg"}
 
 

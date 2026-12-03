@@ -1,6 +1,6 @@
 # Gate B: Demo Parameter Sheet (Standard Baroda Personal Loan)
 
-Generated from `backend/app/policy/schemes/baroda_personal_loan.yaml`. Rule set **baroda_personal_loan #1 (839ebd199f78)**. Do not edit by hand: run `scripts/generate_parameter_sheet.py`.
+Generated from `backend/app/policy/schemes/baroda_personal_loan.yaml`. Rule set **baroda_personal_loan #10 (82f59168549f)**. Do not edit by hand: run `scripts/generate_parameter_sheet.py`.
 
 **Every value is a `DEMO_ASSUMPTION`.** Nothing has been verified against an official Bank of Baroda document, and nothing here is Bank of Baroda policy. The last column shows what unverified search excerpts said, for comparison only. The engine never reads that column, and the loader rejects any value labelled `UNVERIFIED_CANDIDATE`.
 
@@ -8,12 +8,12 @@ Status: **Gate B closed on 26 Nov 2026** on the project owner's instruction to f
 
 | Parameter | Demo value | Label | Meaning | Unverified excerpt (not used) |
 |---|---|---|---|---|
-| `age.min_years` | 21 | DEMO_ASSUMPTION | Youngest applicant age. | 21 |
-| `age.max_at_maturity.salaried` | 60 | DEMO_ASSUMPTION | Age (completed years) when the last instalment falls, salaried and government. | 60 (another excerpt said 58) |
+| `age.min_years` | 21 | VERIFIED | Youngest applicant age. | 21 |
+| `age.max_at_maturity.salaried` | 60 | VERIFIED | Age (completed years) when the last instalment falls, salaried and government. | 60 (another excerpt said 58) |
 | `age.max_at_maturity.non_salaried` | 65 | DEMO_ASSUMPTION | Same limit for self-employed applicants. | 65 |
 | `employment.min_current_tenure_months` | 12 | DEMO_ASSUMPTION | Salaried applicants with less time in the current job are referred, not rejected. | 1 year employment / 1 year stable business |
 | `loan.min_amount` | 50,000 | DEMO_ASSUMPTION | Smallest loan, rupees. | 1.00 lakh metro and urban, 0.50 lakh rural and semi-urban |
-| `loan.max_amount` | 2,000,000 | DEMO_ASSUMPTION | Largest loan, rupees. | 20.00 lakh, linked to occupation and account relationship |
+| `loan.max_amount` | 2,000,000 | VERIFIED | Largest loan, rupees. | 20.00 lakh, linked to occupation and account relationship |
 | `loan.amount_step` | 5,000 | DEMO_ASSUMPTION | Eligible amounts are rounded down to this step. |  |
 | `loan.max_income_multiple` | 20 | DEMO_ASSUMPTION | Loan may not exceed this many months of verified net income. |  |
 | `tenure.min_months` | 12 | DEMO_ASSUMPTION | Shortest tenure. |  |
@@ -41,7 +41,7 @@ Status: **Gate B closed on 26 Nov 2026** on the project owner's instruction to f
 | `fees.penal_interest_percent_pa` | 2 | DEMO_ASSUMPTION | Extra interest on overdue amounts, per annum. | 2% |
 | `fees.prepayment_charge_percent` | 0 | DEMO_ASSUMPTION | Charge on prepayment or foreclosure. | nil (no pre-closure charges) |
 | `kfs.cooling_off_days` | 3 | DEMO_ASSUMPTION | Days in which the borrower may exit after disbursement. |  |
-| `documents.required` | Signed loan application form (all)<br>Recent passport-size photograph (all)<br>PAN card (all; waived if etb_kyc_current)<br>Identity and address proof (masked Aadhaar (all; waived if etb_kyc_current)<br>Salary slips for the last 3 months (salaried)<br>Income tax return with computation of income for the last year (self_employed)<br>Proof of business (registration or GST certificate) (self_employed)<br>Pension payment order (pensioner)<br>Bank statement for the last 6 months (all; waived if etb_income_at_bob) | DEMO_ASSUMPTION | Required documents by employment type. An existing customer with current KYC need not resubmit PAN and address proof, and one whose income is credited to their Bank of Baroda account need not bring a bank statement (the bank already holds it). |  |
+| `documents.required` | Signed loan application form (all)<br>Recent passport-size photograph (all)<br>PAN card (all; waived if etb_kyc_current)<br>Identity and address proof (masked Aadhaar, passport or voter ID) (all; waived if etb_kyc_current)<br>Income tax returns for the last 2 years (all)<br>Bank statement for the last 6 months of the account the income is credited to (all; waived if etb_income_at_bob)<br>Salary slips for the last 3 months (salaried)<br>Proof of business (registration or GST certificate) (self_employed)<br>Pension payment order (pensioner) | DEMO_ASSUMPTION | Required documents by employment type. Income proof is one of (`one_of: INCOME`): income tax returns for the last two years, the first choice; or a six-month statement of the account the income is credited to, with salary slips alongside it when the customer has them (`optional`). The statement is not needed when the income is credited to the customer's Bank of Baroda account, which staff confirm with a tick (being an existing customer does not mean the salary is paid in here). An existing customer with current KYC need not resubmit PAN and address proof. |  |
 | `exclusion.staff` | applies | DEMO_ASSUMPTION | Whether bank staff are excluded from this scheme is not verified. Flagged for review. On fail: NEEDS_REVIEW. | staff not eligible |
 | `exclusion.nri` | applies | DEMO_ASSUMPTION | Whether non-resident applicants are excluded from this scheme is not verified. Flagged for review. On fail: NEEDS_REVIEW. | NRI/PIO not eligible |
 | `scope.pensioner_other_scheme` | applies | DEMO_ASSUMPTION | Pensioners are expected to be served by a separate pensioner scheme, which is not modelled here, so they are referred. On fail: NEEDS_REVIEW. | a separate pensioner loan page exists |
@@ -72,3 +72,4 @@ Status: **Gate B closed on 26 Nov 2026** on the project owner's instruction to f
 4. **Pensioners are referred**, not assessed under this scheme, so that two schemes are never mixed.
 5. **APR shown nominal annualised** (monthly IRR x 12) with the effective annual rate beside it, both labelled on the KFS.
 6. **Required documents added** (`documents.required`), by employment type, with the two waivers an existing customer earns: current KYC, and income credited to their Bank of Baroda account.
+7. **Income proof (version 10)**: income tax returns for the last two years first; otherwise a six-month statement of the account the income is credited to, with salary slips for the last three months alongside it when the customer has them. The statement is not needed when staff tick that the income is credited to the customer's Bank of Baroda account: being an existing customer does not mean the salary is paid in here, so the bank's own salary records count only when ticked.

@@ -5,7 +5,7 @@ export const MAX_BYTES = 10 * 1024 * 1024
 // Which physical documents satisfy each checklist requirement (applications.py ACCEPTS).
 export const ACCEPTS: Record<string, string[]> = {
   APPLICATION_FORM: ['APPLICATION_FORM'], PHOTOGRAPH: ['PHOTOGRAPH'], PAN_CARD: ['PAN_CARD'], ADDRESS_PROOF: ['AADHAAR_MASKED', 'PASSPORT', 'VOTER_ID'],
-  SALARY_SLIPS_3M: ['SALARY_SLIP'], ITR_1Y: ['ITR'], BUSINESS_PROOF: ['BUSINESS_PROOF'], PENSION_PROOF: ['PENSION_ORDER'], BANK_STATEMENT_6M: ['BANK_STATEMENT'],
+  SALARY_SLIPS_3M: ['SALARY_SLIP'], ITR_1Y: ['ITR'], ITR_2Y: ['ITR'], BUSINESS_PROOF: ['BUSINESS_PROOF'], PENSION_PROOF: ['PENSION_ORDER'], BANK_STATEMENT_6M: ['BANK_STATEMENT'],
 }
 
 const KIND: Record<string, 'pdf' | 'image'> = { pdf: 'pdf', png: 'image', jpg: 'image', jpeg: 'image' }

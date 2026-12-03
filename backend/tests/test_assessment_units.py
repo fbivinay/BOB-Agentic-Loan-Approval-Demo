@@ -73,19 +73,28 @@ def doc(t, **fields):
     return {"doc_type": t, "fields": {k: str(v) for k, v in fields.items()}}
 
 
-def test_income_evidence_prefers_bank_held_credits_then_verified_documents():
+def test_income_evidence_order_itr_then_slips_then_statement_then_bank_records():
+    itr_old, itr_new = doc("ITR", gross_total_income=1080000, assessment_year="2025-26"), doc("ITR", gross_total_income=1200000, assessment_year="2026-27")
+    slip = doc("SALARY_SLIP", net=60000, month="2026-10")
+    stmt_doc = doc("BANK_STATEMENT", income_credit_total=330000, income_credit_count=6, period="2026-05..2026-10")
+    # 1. income tax returns first, the latest assessment year (whatever the upload order), divided by 12
+    e = income_evidence(APP, None, [itr_new, itr_old, slip, stmt_doc])
+    assert e["monthly"] == D("100000.00") and "2026-27" in e["source"]
+    # 2. then salary slips, before the statement
+    slips = income_evidence(APP, None, [doc("SALARY_SLIP", net=60000, month="2026-09"), doc("SALARY_SLIP", net=62000, month="2026-10"), stmt_doc])
+    assert (slips["monthly"], slips["months"]) == (D("61000.00"), 2)
+    # 3. then the bank statement, per month of its period
+    stmt = income_evidence(APP, None, [stmt_doc])
+    assert (stmt["monthly"], stmt["months"]) == (D("55000.00"), 6) and stmt["source"] == "Bank statement income credits verified by the Loan Officer"
+    # 4. last the bank's own records, and only when staff ticked that the income is credited to this account
     etb = APP | {"bank_relationship": "ETB"}
     credit = {"avg_salary_credit_6m": D("62000"), "salary_credit_months_6m": 6}
-    assert income_evidence(etb, credit, [doc("SALARY_SLIP", net=99999)])["monthly"] == D("62000")
-    self_emp = etb | {"employment_type": "SELF_EMPLOYED_BUSINESS"}
+    assert income_evidence(etb | {"income_credited_here": True}, credit, [])["monthly"] == D("62000")
+    assert income_evidence(etb | {"income_credited_here": False}, credit, [])["monthly"] is None
+    assert income_evidence(etb | {"income_credited_here": True}, credit, [slip])["monthly"] == D("60000.00")
+    self_emp = etb | {"employment_type": "SELF_EMPLOYED_BUSINESS", "income_credited_here": True}
     e = income_evidence(self_emp, {"avg_salary_credit_6m": None, "avg_business_receipts_6m": D("71000"), "business_receipt_months_6m": 6}, [])
     assert (e["monthly"], e["months"]) == (D("71000"), 6)
-    stmt = income_evidence(APP, None, [doc("BANK_STATEMENT", income_credit_total=330000, income_credit_count=6, period="2026-05..2026-10"),
-                                       doc("SALARY_SLIP", net=60000, month="2026-10")])
-    assert (stmt["monthly"], stmt["months"]) == (D("55000.00"), 6) and stmt["source"] == "Bank statement income credits verified by the Loan Officer"
-    slips = income_evidence(APP, None, [doc("SALARY_SLIP", net=60000, month="2026-09"), doc("SALARY_SLIP", net=62000, month="2026-10")])
-    assert (slips["monthly"], slips["months"]) == (D("61000.00"), 2)
-    assert income_evidence(APP, None, [doc("ITR", gross_total_income=1200000)])["monthly"] == D("100000.00")
     assert income_evidence(APP, None, [doc("PAN_CARD", name="X")])["monthly"] is None
 
 

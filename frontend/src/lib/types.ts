@@ -1,6 +1,7 @@
 // Response shapes of the backend API, as the routers in backend/app/routers return them. Amounts are decimal strings.
 
 export type DocItem = { code: string; label: string; reason?: string }
+export type DocGroup = { group: string; label: string; options: DocItem[] }
 
 export type Indicative = {
   disclaimer: string
@@ -19,7 +20,8 @@ export type Indicative = {
   indicative_by_tenure: Record<string, string>
   requested: { amount: string; tenure_months: number }
   indicative_for_request: { amount: string; tenure_months: number | null; emi_range: [string, string] | null }
-  documents: { required: DocItem[]; waived: DocItem[]; available: DocItem[]; missing: DocItem[] }
+  // any_of: each group needs one of its options; optional: accepted, never required (both absent on enquiries saved before rule set v10)
+  documents: { required: DocItem[]; any_of?: DocGroup[]; optional?: DocItem[]; waived: DocItem[]; available: DocItem[]; missing: DocItem[] }
   inputs: {
     declared_net_income: string
     declared_credit_history: string
@@ -28,6 +30,7 @@ export type Indicative = {
     requested_tenure_months: number
     documents_available: string[]
     bank_facts: Record<string, unknown> | null
+    income_credited_here?: boolean
   }
   closed_reason?: string
 }
@@ -83,8 +86,11 @@ export type Application = {
   declared: { monthly_net: string | null; other_lender_emi: string | null; credit_history: string | null }
   terms: { kind: string; amount: string; rate_percent: string; tenure_months: number }[]
   intake: { completed: boolean; completed_at: string | null; missing_details: string[] }
+  income_credited_here: boolean
   checklist: {
-    frozen: boolean; items: { code: string; label: string; accepts: string[]; uploaded: number }[]; waived: DocItem[]; all_uploaded: boolean
+    // `group`: one of the alternatives of an any-of group (one verified document in the group is enough); `optional`: never required
+    frozen: boolean; items: { code: string; label: string; accepts: string[]; uploaded: number; group?: string; group_label?: string; optional?: boolean }[]
+    waived: DocItem[]; all_uploaded: boolean
     basis: { bank_relationship: string; kyc_status: string | null; kyc_current: boolean; income_at_bob: boolean } | null; policy: string | null
   }
   documents: DocRow[]

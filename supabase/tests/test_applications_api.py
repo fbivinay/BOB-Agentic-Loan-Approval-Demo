@@ -63,7 +63,7 @@ def ntb_ready(api):  # noqa: F811
 
 # ---------------------------------------------------------------- intake
 def test_existing_customer_intake_uses_bank_identity_and_freezes_a_checklist_with_waivers(api, env, storage):  # noqa: F811
-    aid = new_app(api, customer_id="BOB-C0027")
+    aid = new_app(api, customer_id="BOB-C0027", income_credited_here=True)
     lo = api.as_("LOAN_OFFICER")
     a = lo.get(f"/applications/{aid}").json()
     assert a["status"] == "INTAKE" and not a["checklist"]["frozen"] and a["applicant"]["city"] == "Pune"
@@ -77,8 +77,8 @@ def test_existing_customer_intake_uses_bank_identity_and_freezes_a_checklist_wit
     a = r.json()
     assert a["status"] == "DOCS_PENDING" and a["version"] == 2 and a["intake"]["completed"]
     ck = a["checklist"]
-    assert ck["frozen"] and ck["policy"].startswith("baroda_personal_loan v1") and ck["basis"]["kyc_current"] and ck["basis"]["income_at_bob"]
-    assert [i["code"] for i in ck["items"]] == ["APPLICATION_FORM", "PHOTOGRAPH", "SALARY_SLIPS_3M"]
+    assert ck["frozen"] and ck["policy"].startswith("baroda_personal_loan #") and ck["basis"]["kyc_current"] and ck["basis"]["income_at_bob"]
+    assert [(i["code"], i.get("optional", False)) for i in ck["items"]] == [("APPLICATION_FORM", False), ("PHOTOGRAPH", False), ("ITR_2Y", True), ("SALARY_SLIPS_3M", True)]
     assert {w["code"] for w in ck["waived"]} == {"PAN_CARD", "ADDRESS_PROOF", "BANK_STATEMENT_6M"}
     assert counts(env) == before  # intake starts no agent run, job, decision or discrepancy
     assert lo.post(f"/applications/{aid}/intake/complete", json={"expected_version": 2}).status_code == 409

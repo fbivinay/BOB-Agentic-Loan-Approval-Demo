@@ -9,7 +9,7 @@ import pytest
 from app import monitor as m
 from app.policy import golden, ruleset
 
-RS = ruleset.load()
+RS = ruleset.validate(ruleset.unverified(ruleset.load().content))  # the rules before any official figure was confirmed
 FMAP = m.fact_map()
 SRC = {"id": "bob_personal_loan", "url": "https://bankofbaroda.bank.in/loans/personal-loan/baroda-personal-loan", "publisher": "Bank of Baroda", "title": "PL"}
 

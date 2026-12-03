@@ -38,11 +38,21 @@ def statuses(a) -> dict:
 
 
 # ---------------------------------------------------------------- rule set invariants
-def test_the_shipped_rule_set_loads_and_every_value_is_a_labelled_demo_assumption():
-    assert RS.scheme == "baroda_personal_loan" and RS.version == 1
-    labels = {p["confidence"] for p in RS.content["parameters"].values()} | {p["confidence"] for o in RS.content["segment_overrides"].values() for p in o.values()}
-    assert labels == {"DEMO_ASSUMPTION"}  # nothing has been verified against an official document
-    assert all(p.get("note") for p in RS.content["parameters"].values())
+def test_the_shipped_rule_set_loads_and_every_value_is_labelled():
+    assert RS.scheme == "baroda_personal_loan" and RS.version == 10
+    params = RS.content["parameters"]
+    labels = {p["confidence"] for p in params.values()} | {p["confidence"] for o in RS.content["segment_overrides"].values() for p in o.values()}
+    assert labels == {"DEMO_ASSUMPTION", "VERIFIED"}
+    # only what the policy monitor confirmed against the official Bank of Baroda page is VERIFIED, each with its quote
+    assert {k for k, p in params.items() if p["confidence"] == "VERIFIED"} == {"age.min_years", "age.max_at_maturity.salaried", "loan.max_amount"}
+    assert all(p.get("note") for p in params.values())
+
+
+def test_a_comma_in_an_unquoted_yaml_label_is_caught():
+    content = copy.deepcopy(RS.content)
+    content["parameters"]["documents.required"]["value"][0]["passport or voter ID)"] = None
+    r.validate(content)  # stored rule sets before v10 carry such a key and stay readable
+    assert set(RS.raw("documents.required")["value"][0]) <= r.DOC_KEYS
 
 
 def test_every_segment_resolves_every_required_parameter_with_a_label():
@@ -305,7 +315,7 @@ def test_results_are_deterministic_and_serialisable():
     a, b = e.evaluate(RS, good("NTB_THIN")), e.evaluate(RS, good("NTB_THIN"))
     assert json.dumps(a.to_dict(), sort_keys=True) == json.dumps(b.to_dict(), sort_keys=True)
     d = a.to_dict()
-    assert d["recommendation"] in (e.REC_OK, e.REC_REFER, e.REC_NO) and d["policy"].startswith("baroda_personal_loan #1")
+    assert d["recommendation"] in (e.REC_OK, e.REC_REFER, e.REC_NO) and d["policy"].startswith("baroda_personal_loan #10")
 
 
 # ---------------------------------------------------------------- invariants over many random cases

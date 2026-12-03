@@ -51,6 +51,7 @@ class EnquiryCreate(BaseModel):
     requested_amount: Decimal = Field(gt=0, le=Decimal("10000000"), max_digits=12, decimal_places=2)
     requested_tenure_months: int = Field(ge=1, le=360)
     documents_available: list[str] = Field(default_factory=list, max_length=20)
+    income_credited_here: bool = Field(default=False, description="existing customer only: staff confirm the income is credited to this Bank of Baroda account")
 
     @model_validator(mode="after")
     def one_person(self):
@@ -67,6 +68,7 @@ class EnquiryUpdate(BaseModel):
     requested_amount: Decimal | None = Field(default=None, gt=0, le=Decimal("10000000"), max_digits=12, decimal_places=2)
     requested_tenure_months: int | None = Field(default=None, ge=1, le=360)
     documents_available: list[str] | None = Field(default=None, max_length=20)
+    income_credited_here: bool | None = None
 
 
 class Convert(BaseModel):
@@ -93,7 +95,7 @@ def bank_facts(c: dict) -> dict:
     observed = c.get("avg_business_receipts_6m") if se else c.get("avg_salary_credit_6m")
     months = c.get("business_receipt_months_6m") if se else c.get("salary_credit_months_6m")
     return {"bob_emi_total": str(c.get("bob_emi_total") or 0), "observed_income": None if observed is None else str(observed),
-            "observed_income_months": months, "kyc_current": c.get("kyc_status") == "VERIFIED", "income_at_bob": (months or 0) >= 3,
+            "observed_income_months": months, "kyc_current": c.get("kyc_status") == "VERIFIED",
             "kyc_status": c.get("kyc_status"), "home_branch_name": c.get("home_branch_name"), "customer_since": str(c.get("customer_since"))}
 
 
@@ -108,7 +110,8 @@ def compute(rs, applicant: dict, inputs: dict, today: date) -> dict:
         date_of_birth=applicant["date_of_birth"], employment_type=applicant["employment_type"], declared_net_income=Decimal(inputs["declared_net_income"]),
         other_lender_emi=Decimal(inputs["other_lender_emi"]), requested_amount=Decimal(inputs["requested_amount"]), requested_tenure_months=int(inputs["requested_tenure_months"]),
         as_of=today, bob_emi_total=Decimal(f["bob_emi_total"]) if f else None, observed_income=Decimal(f["observed_income"]) if f.get("observed_income") else None,
-        observed_income_months=f.get("observed_income_months"), kyc_current=bool(f.get("kyc_current")), income_at_bob=bool(f.get("income_at_bob")),
+        observed_income_months=f.get("observed_income_months"), kyc_current=bool(f.get("kyc_current")),
+        income_at_bob=applicant["bank_relationship"] == "ETB" and bool(inputs.get("income_credited_here")),
         is_staff=bool(applicant["is_staff"]), is_nri=applicant["residency_status"] == "NRI", documents_available=frozenset(inputs["documents_available"])))
     est["inputs"] = inputs
     return est
@@ -165,11 +168,13 @@ def create_enquiry(body: EnquiryCreate, staff: Staff = Depends(require_permissio
         applicant = {"bank_relationship": "NTB", "date_of_birth": a.date_of_birth, "employment_type": a.employment_type, "is_staff": False,
                      "residency_status": a.residency_status}
         income, facts = a.declared_net_income, None
+        if body.income_credited_here:
+            raise HTTPException(422, "A new-to-bank customer has no Bank of Baroda account for the income to be credited to")
     if applicant["date_of_birth"] >= today:
         raise HTTPException(422, "date of birth must be in the past")
     inputs = {"declared_net_income": str(income), "declared_credit_history": body.declared_credit_history, "other_lender_emi": str(body.other_lender_emi),
               "requested_amount": str(body.requested_amount), "requested_tenure_months": body.requested_tenure_months,
-              "documents_available": sorted(set(body.documents_available)), "bank_facts": facts}
+              "documents_available": sorted(set(body.documents_available)), "bank_facts": facts, "income_credited_here": body.income_credited_here}
     est = compute(rs, applicant, inputs, today)
     with staff_tx(conn, staff.user_id, staff.role):
         if body.customer_id:
@@ -256,6 +261,10 @@ def update_enquiry(enquiry_id: UUID, body: EnquiryUpdate, staff: Staff = Depends
             inputs[k] = str(v) if isinstance(v, Decimal) else v
     if body.documents_available is not None:
         inputs["documents_available"] = sorted(set(body.documents_available))
+    if body.income_credited_here is not None:
+        if body.income_credited_here and row["bank_relationship"] != "ETB":
+            raise HTTPException(422, "A new-to-bank customer has no Bank of Baroda account for the income to be credited to")
+        inputs["income_credited_here"] = body.income_credited_here
     est = compute(rs, row, inputs, today)
     with staff_tx(conn, staff.user_id, staff.role):
         done = conn.execute("UPDATE enquiries SET indicative = %s, docs_checklist = %s, requested_amount = %s, requested_tenure_months = %s, version = version + 1, updated_at = now() "
@@ -282,9 +291,9 @@ def convert_enquiry(enquiry_id: UUID, body: Convert, staff: Staff = Depends(requ
         rate_bp = int(round(Decimal(ind["rate_range_percent"][1]) * 100))  # requested at the top of the indicative range, confirmed at assessment
         inp = ind["inputs"]  # the draft's declared figures are frozen onto the application
         app = conn.execute("INSERT INTO applications (enquiry_id, applicant_id, requested_amount, requested_tenure_months, declared_monthly_net, existing_monthly_emi, "
-                           "declared_credit_history, created_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id, reference, status, version",
+                           "declared_credit_history, income_credited_here, created_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id, reference, status, version",
                            (enquiry_id, row["applicant_id"], row["requested_amount"], row["requested_tenure_months"], Decimal(inp["declared_net_income"]),
-                            Decimal(inp["other_lender_emi"]), inp["declared_credit_history"], staff.user_id)).fetchone()
+                            Decimal(inp["other_lender_emi"]), inp["declared_credit_history"], bool(inp.get("income_credited_here")), staff.user_id)).fetchone()
         conn.execute("INSERT INTO application_terms (application_id, kind, amount, rate_bp, tenure_months, created_by) VALUES (%s, 'REQUESTED', %s, %s, %s, %s)",
                      (app["id"], row["requested_amount"], rate_bp, row["requested_tenure_months"], staff.user_id))
         conn.execute("UPDATE enquiries SET status = 'CONVERTED', converted_application_id = %s, version = version + 1, updated_at = now() WHERE id = %s", (app["id"], enquiry_id))

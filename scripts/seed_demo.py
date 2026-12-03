@@ -39,7 +39,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "data" / "out"
 STATE = OUT / "seed_demo_state.json"
-REQUIREMENT = {"PAN_CARD": "PAN_CARD", "AADHAAR_MASKED": "ADDRESS_PROOF", "SALARY_SLIP": "SALARY_SLIPS_3M", "ITR": "ITR_1Y", "BANK_STATEMENT": "BANK_STATEMENT_6M"}
+REQUIREMENT = {"PAN_CARD": "PAN_CARD", "AADHAAR_MASKED": "ADDRESS_PROOF", "SALARY_SLIP": "SALARY_SLIPS_3M", "ITR": "ITR_2Y", "BANK_STATEMENT": "BANK_STATEMENT_6M"}
 MIME = {"pdf": "application/pdf", "png": "image/png", "jpg": "image/jpeg"}
 EMAILS = {"LO": "loan.officer@demo.example.com", "AM": "assistant.manager@demo.example.com", "BM": "branch.manager@demo.example.com"}
 ALL_ITEMS = {"kfs_acknowledged": True, "loan_agreement_executed": True, "repayment_mandate_registered": True, "original_kyc_verified": True}
@@ -323,9 +323,18 @@ def at_least(status: str, target: str) -> bool:
     return status in ORDER and target in ORDER and ORDER.index(status) >= ORDER.index(target)
 
 
+def salary_here(d: Desk, who: str, e: dict) -> dict:
+    """The Loan Officer ticks "salary credited to this account" when it is: the bank's records show the salary paid in for three months or more."""
+    facts = e["indicative"]["inputs"].get("bank_facts") or {}
+    if (facts.get("observed_income_months") or 0) >= 3:
+        e = d.call(who, "PATCH", f"/enquiries/{e['id']}", json={"expected_version": e["version"], "income_credited_here": True})
+    return e
+
+
 def run_enquiry(d: Desk, c: dict) -> None:
     e = d.call(c["processor"], "POST", "/enquiries", json={"customer_id": c["customer_id"], "declared_credit_history": "ESTABLISHED",
                                                              "requested_amount": str(c["amount"]), "requested_tenure_months": c["tenure"]})
+    e = salary_here(d, c["processor"], e)
     if c["target"] == "CLOSED":
         d.call(c["processor"], "POST", f"/enquiries/{e['id']}/close", json={"expected_version": e["version"], "reason": "Customer chose not to proceed for now"})
     c["reached"], c["done"] = c["target"], True
@@ -345,7 +354,7 @@ def run_application(d: Desk, c: dict, customers: dict, docs: dict) -> None:
             body["applicant"] = {"full_name": cust["full_name"], "date_of_birth": cust["date_of_birth"], "gender": cust["gender"] or None, "mobile": cust["mobile"],
                                  "email": cust["email"] or None, "pan": cust["pan"] or None, "employment_type": cust["employment_type"],
                                  "residency_status": cust["residency_status"], "declared_net_income": cust["declared_monthly_net"]}
-        e = d.call(who, "POST", "/enquiries", json=body)
+        e = salary_here(d, who, d.call(who, "POST", "/enquiries", json=body))
         conv = d.call(who, "POST", f"/enquiries/{e['id']}/convert", json={"expected_version": e["version"], "confirm": True})
         c["app_id"] = conv["application_id"]
     aid = c["app_id"]

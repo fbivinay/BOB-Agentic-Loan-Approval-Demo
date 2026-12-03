@@ -87,6 +87,7 @@ def build() -> str:
         "4. **Pensioners are referred**, not assessed under this scheme, so that two schemes are never mixed.",
         "5. **APR shown nominal annualised** (monthly IRR x 12) with the effective annual rate beside it, both labelled on the KFS.",
         "6. **Required documents added** (`documents.required`), by employment type, with the two waivers an existing customer earns: current KYC, and income credited to their Bank of Baroda account.",
+        "7. **Income proof (version 10)**: income tax returns for the last two years first; otherwise a six-month statement of the account the income is credited to, with salary slips for the last three months alongside it when the customer has them. The statement is not needed when staff tick that the income is credited to the customer's Bank of Baroda account: being an existing customer does not mean the salary is paid in here, so the bank's own salary records count only when ticked.",
         "",
     ]
     return "\n".join(lines)

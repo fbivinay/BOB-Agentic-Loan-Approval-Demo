@@ -1,7 +1,7 @@
 from app import policy_auto
 from app.policy import ruleset
 
-ACTIVE = ruleset.load().content
+ACTIVE = ruleset.unverified(ruleset.load().content)  # the rules before any official figure was confirmed
 EV = {"url": "https://example.org/policy", "version": 3, "quote": "Minimum age 21 years", "condition": None}
 
 
@@ -16,7 +16,7 @@ def test_a_rule_change_sets_the_official_value_as_verified_for_every_segment():
     rs = ruleset.validate(content | {"version": 99})
     assert all(rs.param("age.min_years", s).value == 23 and rs.param("age.min_years", s).confidence == "VERIFIED" for s in ruleset.SEGMENTS)
     assert content["parameters"]["age.min_years"]["source"]["proposal_id"] == "p1"
-    assert ruleset.load().content["parameters"]["age.min_years"] == ACTIVE["parameters"]["age.min_years"]
+    assert ACTIVE["parameters"]["age.min_years"]["value"] == 21 and ACTIVE["parameters"]["age.min_years"]["confidence"] == "DEMO_ASSUMPTION"  # the input is not changed
 
 
 def test_a_change_for_some_segments_only_overrides_those():

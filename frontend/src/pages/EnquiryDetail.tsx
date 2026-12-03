@@ -22,7 +22,7 @@ import { LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
 const loanOf = (e: Enquiry): Loan => {
   const i = e.indicative.inputs
   return { amount: String(Number(i.requested_amount)), tenure: String(i.requested_tenure_months), otherEmi: String(Number(i.other_lender_emi)),
-    history: i.declared_credit_history, income: String(Number(i.declared_net_income)), docs: i.documents_available }
+    history: i.declared_credit_history, income: String(Number(i.declared_net_income)), docs: i.documents_available, incomeHere: Boolean(i.income_credited_here) }
 }
 
 export function EnquiryDetail() {
@@ -59,6 +59,7 @@ function Detail() {
     if (loan!.history !== before.history) body.declared_credit_history = loan!.history
     if (loan!.income !== before.income && loan!.income) body.declared_net_income = loan!.income
     if ([...loan!.docs].sort().join() !== [...before.docs].sort().join()) body.documents_available = loan!.docs
+    if (loan!.incomeHere !== before.incomeHere) body.income_credited_here = loan!.incomeHere
     if (Object.keys(body).length === 1) return setProblem('Nothing has changed.')
     await run(() => api(`/enquiries/${e!.id}`, { method: 'PATCH', body }), { ok: 'Indicative figures updated', onDone: reload })
   }
@@ -115,7 +116,8 @@ function Detail() {
       {editable && (
         <section className="card space-y-4">
           <h2 className="section-head">Change the request</h2>
-          <LoanFields value={loan} onChange={setLoan} incomeLabel={e.applicant.relationship === 'ETB' ? 'Declared monthly net income (₹)' : undefined} />
+          <LoanFields value={loan} onChange={setLoan} incomeLabel={e.applicant.relationship === 'ETB' ? 'Declared monthly net income (₹)' : undefined}
+            existingCustomer={e.applicant.relationship === 'ETB'} />
           {problem && <Banner tone="problem">{problem}</Banner>}
           <div className="flex justify-end">
             <Button variant="outline" onClick={recalculate}><Calculator /> Recalculate</Button>

@@ -131,10 +131,11 @@ def test_existing_customer_enquiry_is_prefilled_from_bank_records_with_waivers(a
 
 
 def test_self_employed_customer_with_expired_kyc_must_bring_identity_and_business_proof(api):
-    e = create(api.as_("LOAN_OFFICER"), customer_id="BOB-C0118").json()
+    e = create(api.as_("LOAN_OFFICER"), customer_id="BOB-C0118", income_credited_here=True).json()
     req = {d["code"] for d in e["documents"]["required"]}
-    assert {"PAN_CARD", "ADDRESS_PROOF", "ITR_1Y", "BUSINESS_PROOF"} <= req and "SALARY_SLIPS_3M" not in req
-    assert {d["code"] for d in e["documents"]["waived"]} == {"BANK_STATEMENT_6M"}  # business receipts are credited to the bank account
+    assert {"PAN_CARD", "ADDRESS_PROOF", "BUSINESS_PROOF"} <= req and "SALARY_SLIPS_3M" not in req
+    assert {d["code"] for d in e["documents"]["waived"]} == {"BANK_STATEMENT_6M"}  # ticked: business receipts are credited to this account
+    assert [d["code"] for d in e["documents"]["optional"]] == ["ITR_2Y"]  # still taken first when the customer brings it
 
 
 def test_new_to_bank_enquiry_registers_the_person_and_carries_the_premium(api, env):

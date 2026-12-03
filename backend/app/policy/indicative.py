@@ -33,7 +33,7 @@ class EnquiryInput:
     observed_income: Decimal | None = None
     observed_income_months: int | None = None
     kyc_current: bool = False
-    income_at_bob: bool = False
+    income_at_bob: bool = False             # staff ticked: the income is credited to this Bank of Baroda account
     is_staff: bool = False
     is_nri: bool = False
     documents_available: frozenset[str] = field(default_factory=frozenset)
@@ -64,20 +64,48 @@ def rate_range(rs: RuleSet, i: EnquiryInput) -> tuple[int, int, str]:
     return min(max(lo, floor), ceil), min(max(hi, floor), ceil), basis
 
 
+GROUP_LABEL = {"INCOME": "Income proof"}
+
+
 def documents(rs: RuleSet, i: EnquiryInput) -> dict:
+    """The checklist for this person. `required`: each must be provided. `any_of`: each group needs one of its options (income proof:
+    two years of ITR, or the statement of the account the income is credited to). `optional`: accepted and used, never required.
+    `waived`: not needed (the bank already holds it). A group with a waived member is already satisfied, so its other options become
+    optional: an ITR is still the first evidence of income when the customer brings one."""
     kind = "SALARIED" if i.employment_type in SALARIED else "PENSIONER" if i.employment_type == "PENSIONER" else "SELF_EMPLOYED"
     waivers = set()
     if i.bank_relationship == "ETB" and i.kyc_current:
         waivers.add("ETB_KYC_CURRENT")
     if i.bank_relationship == "ETB" and i.income_at_bob:
         waivers.add("ETB_INCOME_AT_BOB")
-    required, waived = [], []
+    required, waived, optional, groups, satisfied = [], [], [], {}, set()
     for d in rs.param("documents.required", segment(i)).value:
-        if "ALL" in d["applies"] or kind in d["applies"]:
-            (waived if set(d["waived_if"]) & waivers else required).append({"code": d["code"], "label": d["label"]})
+        if not ("ALL" in d["applies"] or kind in d["applies"]):
+            continue
+        item = {"code": d["code"], "label": d["label"]}
+        if set(d["waived_if"]) & waivers:
+            waived.append(item)
+            if d.get("one_of"):
+                satisfied.add(d["one_of"])
+        elif d.get("one_of"):
+            groups.setdefault(d["one_of"], []).append(item)
+        elif d.get("optional"):
+            optional.append(item)
+        else:
+            required.append(item)
+    any_of = []
+    for g, options in groups.items():
+        if g in satisfied:
+            optional = options + optional
+        else:
+            any_of.append({"group": g, "label": GROUP_LABEL.get(g, g.replace("_", " ").capitalize()), "options": options})
     have = set(i.documents_available)
-    return {"required": required, "waived": waived, "available": [d for d in required if d["code"] in have],
-            "missing": [d for d in required if d["code"] not in have]}
+    listed = required + [o for g in any_of for o in g["options"]] + optional
+    return {"required": required, "any_of": any_of, "optional": optional, "waived": waived,
+            "available": [d for d in listed if d["code"] in have],
+            "missing": [d for d in required if d["code"] not in have]
+            + [{"code": g["group"], "label": f"{g['label']}: " + " or ".join(o["label"].lower() for o in g["options"])}
+               for g in any_of if not any(o["code"] in have for o in g["options"])]}
 
 
 def estimate(rs: RuleSet, i: EnquiryInput) -> dict:
@@ -101,7 +129,9 @@ def estimate(rs: RuleSet, i: EnquiryInput) -> dict:
         notes.append("Non-resident: eligibility under this scheme will be reviewed at the formal stage.")
 
     income = i.declared_net_income
-    if i.observed_income is not None and (i.observed_income_months or 0) >= 3:
+    # the bank's own salary records count only when staff confirm the income is credited to this account: being an existing customer
+    # does not mean the salary is paid in here
+    if i.income_at_bob and i.observed_income is not None and (i.observed_income_months or 0) >= 3:
         income = min(income, i.observed_income)
         if i.observed_income < i.declared_net_income * D("0.85"):
             notes.append(f"Salary credits seen at the bank average {i.observed_income:,.0f}, below the declared {i.declared_net_income:,.0f}; the estimate uses the lower figure.")

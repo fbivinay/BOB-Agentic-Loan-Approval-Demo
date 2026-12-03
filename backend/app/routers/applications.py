@@ -38,7 +38,7 @@ router = APIRouter(tags=["applications"])
 # which physical documents satisfy each checklist requirement
 ACCEPTS = {
     "APPLICATION_FORM": {"APPLICATION_FORM"}, "PHOTOGRAPH": {"PHOTOGRAPH"}, "PAN_CARD": {"PAN_CARD"},
-    "ADDRESS_PROOF": {"AADHAAR_MASKED", "PASSPORT", "VOTER_ID"}, "SALARY_SLIPS_3M": {"SALARY_SLIP"}, "ITR_1Y": {"ITR"},
+    "ADDRESS_PROOF": {"AADHAAR_MASKED", "PASSPORT", "VOTER_ID"}, "SALARY_SLIPS_3M": {"SALARY_SLIP"}, "ITR_1Y": {"ITR"}, "ITR_2Y": {"ITR"},
     "BUSINESS_PROOF": {"BUSINESS_PROOF"}, "PENSION_PROOF": {"PENSION_ORDER"}, "BANK_STATEMENT_6M": {"BANK_STATEMENT"},
     "SUPPORTING": {"EMPLOYMENT_PROOF", "OTHER"},  # optional extra evidence, never on the checklist
 }
@@ -69,6 +69,10 @@ class CompleteIntake(BaseModel):
     expected_version: int
 
 
+class IncomeAccount(BaseModel):
+    income_credited_here: bool = Field(description="staff confirm the income is credited to this Bank of Baroda account")
+
+
 class Withdraw(BaseModel):
     reason: str = Field(min_length=10, max_length=500)
 
@@ -77,21 +81,50 @@ class Withdraw(BaseModel):
 def load(conn, app_id: UUID) -> dict:
     row = conn.execute(
         "SELECT ap.*, a.customer_id, a.bank_relationship, a.full_name, a.date_of_birth, a.gender, a.mobile, a.email, a.pan, a.residency_status, a.is_staff, "
-        "a.employment_type, a.address_line, a.city, a.state, a.pincode, e.docs_checklist AS enquiry_checklist, e.reference AS enquiry_reference "
+        "a.employment_type, a.address_line, a.city, a.state, a.pincode, e.docs_checklist AS enquiry_checklist, e.reference AS enquiry_reference, "
+        "e.indicative -> 'inputs' AS enquiry_inputs "
         "FROM applications ap JOIN applicants a ON a.id = ap.applicant_id LEFT JOIN enquiries e ON e.id = ap.enquiry_id WHERE ap.id = %s", (app_id,)).fetchone()
     if row is None:
         raise HTTPException(404, "Application not found")
     return row
 
 
-def checklist_status(row: dict, docs: list[dict]) -> dict:
-    """The frozen checklist after intake; before that, the provisional one from the enquiry. Each requirement shows its live uploads."""
+def checklist_status(row: dict, docs: list[dict], provisional: dict | None = None) -> dict:
+    """The frozen checklist after intake; before that, the provisional one from the enquiry. Each requirement shows its live uploads.
+    `items` lists every document that may be filed: `group` marks the alternatives of an any-of group (one of them is enough) and
+    `optional` one that is accepted but never required."""
     frozen = row["documents_checklist"]
-    base = frozen or {"required": (row["enquiry_checklist"] or {}).get("required", []), "waived": (row["enquiry_checklist"] or {}).get("waived", [])}
+    enquiry = row["enquiry_checklist"] or {}
+    base = frozen or provisional or {k: enquiry.get(k, []) for k in ("required", "any_of", "optional", "waived")}
     live = [d for d in docs if d["status"] != "WITHDRAWN"]
-    items = [{**r, "accepts": sorted(ACCEPTS[r["code"]]), "uploaded": sum(1 for d in live if d["requirement"] == r["code"])} for r in base["required"]]
-    return {"frozen": frozen is not None, "items": items, "waived": base["waived"], "all_uploaded": all(i["uploaded"] for i in items),
+    count = lambda code: sum(1 for d in live if d["requirement"] == code)  # noqa: E731
+    item = lambda r, **extra: {**r, "accepts": sorted(ACCEPTS[r["code"]]), "uploaded": count(r["code"]), **extra}  # noqa: E731
+    items = ([item(r) for r in base["required"]]
+             + [item(o, group=g["group"], group_label=g["label"]) for g in base.get("any_of", []) for o in g["options"]]
+             + [item(r, optional=True) for r in base.get("optional", [])])
+    groups_done = all(any(count(o["code"]) for o in g["options"]) for g in base.get("any_of", []))
+    return {"frozen": frozen is not None, "items": items, "waived": base["waived"],
+            "all_uploaded": all(count(r["code"]) for r in base["required"]) and groups_done,
             "basis": frozen.get("basis") if frozen else None, "policy": frozen.get("policy") if frozen else None}
+
+
+def provisional_checklist(conn, row: dict) -> dict | None:
+    """Before intake: the enquiry's checklist, unless the income-account tick has changed since the enquiry; then it is redone with the
+    new answer (intake completion redoes it anyway, from today's bank records)."""
+    inputs = row.get("enquiry_inputs") or {}
+    if row["documents_checklist"] is not None or row["income_credited_here"] == bool(inputs.get("income_credited_here")):
+        return None
+    return indicative.documents(active_rule_set(conn), indicative.EnquiryInput(
+        bank_relationship=row["bank_relationship"], declared_credit_history=row["declared_credit_history"] or "UNKNOWN", date_of_birth=row["date_of_birth"],
+        employment_type=row["employment_type"], declared_net_income=Decimal(1), other_lender_emi=Decimal(0), requested_amount=row["requested_amount"],
+        requested_tenure_months=row["requested_tenure_months"], as_of=date.today(), kyc_current=bool((inputs.get("bank_facts") or {}).get("kyc_current")),
+        income_at_bob=row["bank_relationship"] == "ETB" and row["income_credited_here"]))
+
+
+def checklist_codes(checklist: dict) -> set[str]:
+    """Every requirement a document may be filed under on this checklist."""
+    return ({r["code"] for r in checklist["required"]} | {o["code"] for g in checklist.get("any_of", []) for o in g["options"]}
+            | {r["code"] for r in checklist.get("optional", [])})
 
 
 def doc_view(d: dict) -> dict:
@@ -112,9 +145,10 @@ def view(conn, row: dict) -> dict:
                      "other_lender_emi": str(row["existing_monthly_emi"]) if row["existing_monthly_emi"] is not None else None,
                      "credit_history": row["declared_credit_history"]},
         "terms": [{"kind": t["kind"], "amount": str(t["amount"]), "rate_percent": f"{Decimal(t['rate_bp']) / 100:.2f}", "tenure_months": t["tenure_months"]} for t in terms],
+        "income_credited_here": row["income_credited_here"],
         "intake": {"completed": row["intake_completed_at"] is not None,
                    "completed_at": row["intake_completed_at"].isoformat() if row["intake_completed_at"] else None, "missing_details": missing_details(row)},
-        "checklist": checklist_status(row, docs), "documents": [doc_view(d) for d in docs], "kyc": kyc_on_file(conn, row),
+        "checklist": checklist_status(row, docs, provisional_checklist(conn, row)), "documents": [doc_view(d) for d in docs], "kyc": kyc_on_file(conn, row),
         "created_at": row["created_at"].isoformat(), "updated_at": row["updated_at"].isoformat(),
     }
 
@@ -202,6 +236,19 @@ def update_applicant(app_id: UUID, body: ApplicantDetails, staff: Staff = Depend
     return view(conn, load(conn, app_id))
 
 
+@router.patch("/applications/{app_id}/income-account")
+def set_income_account(app_id: UUID, body: IncomeAccount, staff: Staff = Depends(require_permission("application.intake")), conn=Depends(get_conn)):
+    """Whether the income is credited to this Bank of Baroda account (existing customers only). Decides whether a bank statement is
+    needed and whether the bank's own salary records count as income evidence. Fixed once intake is complete."""
+    row = load(conn, app_id)
+    require_intake_open(row)
+    if body.income_credited_here and row["bank_relationship"] != "ETB":
+        raise HTTPException(422, "A new-to-bank customer has no Bank of Baroda account for the income to be credited to")
+    with staff_tx(conn, staff.user_id, staff.role):
+        conn.execute("UPDATE applications SET income_credited_here = %s WHERE id = %s", (body.income_credited_here, app_id))
+    return view(conn, load(conn, app_id))
+
+
 @router.post("/applications/{app_id}/intake/complete")
 def complete_intake(app_id: UUID, body: CompleteIntake, staff: Staff = Depends(require_permission("application.intake")), conn=Depends(get_conn),
                     lakehouse=Depends(get_lakehouse), today: date = Depends(get_today)):
@@ -226,12 +273,13 @@ def complete_intake(app_id: UUID, body: CompleteIntake, staff: Staff = Depends(r
         bank_relationship=row["bank_relationship"], declared_credit_history=row["declared_credit_history"] or "UNKNOWN", date_of_birth=row["date_of_birth"],
         employment_type=row["employment_type"], declared_net_income=row["declared_monthly_net"] or Decimal(1), other_lender_emi=row["existing_monthly_emi"] or Decimal(0),
         requested_amount=row["requested_amount"], requested_tenure_months=row["requested_tenure_months"], as_of=today,
-        kyc_current=bool(facts.get("kyc_current")), income_at_bob=bool(facts.get("income_at_bob")), is_staff=bool(row["is_staff"]),
+        kyc_current=bool(facts.get("kyc_current")), income_at_bob=row["bank_relationship"] == "ETB" and row["income_credited_here"], is_staff=bool(row["is_staff"]),
         is_nri=row["residency_status"] == "NRI"))
     rule_set_id = conn.execute("SELECT id FROM policy_rule_sets WHERE scheme = %s AND status = 'ACTIVE'", (rs.scheme,)).fetchone()["id"]
-    checklist = {"required": docs["required"], "waived": docs["waived"], "policy": rs.identity, "rule_set_id": str(rule_set_id),
+    checklist = {"required": docs["required"], "any_of": docs["any_of"], "optional": docs["optional"], "waived": docs["waived"], "policy": rs.identity,
+                 "rule_set_id": str(rule_set_id),
                  "basis": {"bank_relationship": row["bank_relationship"], "employment_type": row["employment_type"], "kyc_status": facts.get("kyc_status"),
-                           "kyc_current": bool(facts.get("kyc_current")), "income_at_bob": bool(facts.get("income_at_bob"))},
+                           "kyc_current": bool(facts.get("kyc_current")), "income_at_bob": row["bank_relationship"] == "ETB" and row["income_credited_here"]},
                  "frozen_at": datetime.now(timezone.utc).isoformat()}
     with staff_tx(conn, staff.user_id, staff.role):
         done = conn.execute("UPDATE applications SET documents_checklist = %s, intake_completed_by = %s, intake_completed_at = now() "
@@ -246,8 +294,8 @@ def complete_intake(app_id: UUID, body: CompleteIntake, staff: Staff = Depends(r
 # ---------------------------------------------------------------- documents
 @router.put("/applications/{app_id}/documents", status_code=201)
 async def upload_document(app_id: UUID, request: Request, background: BackgroundTasks,
-                          requirement: Literal["APPLICATION_FORM", "PHOTOGRAPH", "PAN_CARD", "ADDRESS_PROOF", "SALARY_SLIPS_3M", "ITR_1Y", "BUSINESS_PROOF",
-                                               "PENSION_PROOF", "BANK_STATEMENT_6M", "SUPPORTING"],
+                          requirement: Literal["APPLICATION_FORM", "PHOTOGRAPH", "PAN_CARD", "ADDRESS_PROOF", "SALARY_SLIPS_3M", "ITR_1Y", "ITR_2Y",
+                                               "BUSINESS_PROOF", "PENSION_PROOF", "BANK_STATEMENT_6M", "SUPPORTING"],
                           doc_type: Literal["APPLICATION_FORM", "PHOTOGRAPH", "PAN_CARD", "AADHAAR_MASKED", "PASSPORT", "VOTER_ID", "SALARY_SLIP", "ITR",
                                             "BANK_STATEMENT", "BUSINESS_PROOF", "PENSION_ORDER", "EMPLOYMENT_PROOF", "OTHER"],
                           file_name: str = Query(min_length=1, max_length=200),
@@ -286,7 +334,7 @@ def save_document(conn, storage, staff: Staff, app_id: UUID, requirement: str, d
     row = load(conn, app_id)
     if row["status"] not in UPLOAD_STATUSES:
         raise HTTPException(409, f"Documents cannot be added while the application is {row['status']}")
-    if row["documents_checklist"] and requirement != "SUPPORTING" and requirement not in {r["code"] for r in row["documents_checklist"]["required"]}:
+    if row["documents_checklist"] and requirement != "SUPPORTING" and requirement not in checklist_codes(row["documents_checklist"]):
         raise HTTPException(422, f"{requirement} is not on this application's document checklist")
     doc_id, sha = uuid4(), hashlib.sha256(data).hexdigest()
     path = f"{app_id}/{doc_id}.{ext}"

@@ -1,6 +1,5 @@
 import { CheckCircle2, CircleDashed, MinusCircle } from 'lucide-react'
 import { Figure, FiguresPanel } from '@/components/Figure'
-import { Banner } from '@/components/Labels'
 import { Pill } from '@/components/StatusPill'
 import { inr, months } from '@/lib/format'
 import type { Indicative as Est } from '@/lib/types'
@@ -8,14 +7,9 @@ import type { Indicative as Est } from '@/lib/types'
 /** The indicative check: never a decision. The formal assessment decides. */
 export function Indicative({ est }: { est: Est }) {
   const req = est.indicative_for_request
+  const has = (code: string) => est.documents.available.some((a) => a.code === code)
   return (
     <section className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="section-head">Indicative check</h2>
-        <Pill tone={est.likely_eligible ? 'good' : 'problem'}>{est.likely_eligible ? 'Likely eligible' : 'May not be eligible'}</Pill>
-        <Pill>{est.policy}</Pill>
-      </div>
-      <Banner tone="brand">Indicative only.</Banner>
       <FiguresPanel cols={4}>
         <Figure label="Looks possible for this request" value={inr(req.amount)} note={req.tenure_months ? `over ${months(req.tenure_months)}` : 'no tenure fits'} />
         <Figure label="Indicative EMI" value={req.emi_range ? `${inr(req.emi_range[0])} – ${inr(req.emi_range[1])}` : '—'} />
@@ -41,19 +35,36 @@ export function Indicative({ est }: { est: Est }) {
         <div className="card space-y-2">
           <p className="text-sm font-medium">Documents</p>
           <ul className="space-y-1.5 text-xs">
-            {est.documents.required.map((d) => {
-              const have = est.documents.available.some((a) => a.code === d.code)
+            {est.documents.required.map((d) => (
+              <li key={d.code} className="flex items-start gap-2">
+                {has(d.code) ? <CheckCircle2 className="mt-px size-3.5 shrink-0 text-good" /> : <CircleDashed className="mt-px size-3.5 shrink-0 text-watch" />}
+                <span>{d.label}{!has(d.code) && <span className="text-watch"> · still needed</span>}</span>
+              </li>
+            ))}
+            {(est.documents.any_of ?? []).map((g) => {
+              const any = g.options.some((o) => has(o.code))
               return (
-                <li key={d.code} className="flex items-start gap-2">
-                  {have ? <CheckCircle2 className="mt-px size-3.5 shrink-0 text-good" /> : <CircleDashed className="mt-px size-3.5 shrink-0 text-watch" />}
-                  <span>{d.label}{!have && <span className="text-watch"> · still needed</span>}</span>
+                <li key={g.group} className="flex items-start gap-2">
+                  {any ? <CheckCircle2 className="mt-px size-3.5 shrink-0 text-good" /> : <CircleDashed className="mt-px size-3.5 shrink-0 text-watch" />}
+                  <span>
+                    {g.label}, one of:{!any && <span className="text-watch"> still needed</span>}
+                    <span className="mt-0.5 block space-y-0.5 text-muted-foreground">
+                      {g.options.map((o, n) => <span key={o.code} className="block">{n === 0 ? '' : 'or '}{o.label}{has(o.code) && <span className="text-good"> · with them</span>}</span>)}
+                    </span>
+                  </span>
                 </li>
               )
             })}
+            {(est.documents.optional ?? []).map((d) => (
+              <li key={d.code} className="flex items-start gap-2 text-muted-foreground">
+                {has(d.code) ? <CheckCircle2 className="mt-px size-3.5 shrink-0 text-good" /> : <CircleDashed className="mt-px size-3.5 shrink-0" />}
+                <span>{d.label} · if available</span>
+              </li>
+            ))}
             {est.documents.waived.map((d) => (
               <li key={d.code} className="flex items-start gap-2 text-muted-foreground">
                 <MinusCircle className="mt-px size-3.5 shrink-0" />
-                <span>{d.label} · not needed (the bank already holds it)</span>
+                <span>{d.label} · not needed ({d.code === 'BANK_STATEMENT_6M' ? 'the salary is credited to this Bank of Baroda account' : 'the bank already holds it'})</span>
               </li>
             ))}
           </ul>

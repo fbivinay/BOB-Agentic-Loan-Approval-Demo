@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import { CheckCircle2, CircleDashed, ExternalLink, FileSearch, Loader2, MinusCircle, Upload, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { selectClass } from '@/components/Field'
@@ -11,6 +11,7 @@ import { can, useSession } from '@/lib/session'
 import { checkUpload } from '@/lib/upload'
 import { statusLabel } from '@/lib/status'
 import { dateTimeIN } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import { toast } from 'sonner'
 import type { Discrepancy, DocRow } from '@/lib/types'
 import type { TabProps } from '@/pages/ApplicationDetail'
@@ -84,8 +85,28 @@ export function DocumentsTab({ app, reload }: TabProps) {
   const live = app.documents.filter((d) => d.status !== 'WITHDRAWN')
   const verified = (code: string) => live.some((d) => d.requirement === code && d.status === 'VERIFIED')
   const openItems = disc?.discrepancies.filter((d) => d.status === 'OPEN').length ?? 0
-  const canAttest = can(me, 'document.verify') && app.status === 'DOCS_PENDING' && app.checklist.frozen && app.checklist.items.every((i) => verified(i.code))
-    && openItems === 0
+  // required documents each need a verified copy; a group (income proof) needs one verified option; optional ones never block
+  const required = app.checklist.items.filter((i) => !i.group && !i.optional)
+  const optional = app.checklist.items.filter((i) => i.optional)
+  const groups = [...new Set(app.checklist.items.flatMap((i) => (i.group ? [i.group] : [])))]
+    .map((g) => ({ group: g, items: app.checklist.items.filter((i) => i.group === g) }))
+  const canAttest = can(me, 'document.verify') && app.status === 'DOCS_PENDING' && app.checklist.frozen && required.every((i) => verified(i.code))
+    && groups.every((g) => g.items.some((i) => verified(i.code))) && openItems === 0
+  const row = (i: (typeof app.checklist.items)[number], extra?: string) => (
+    <li key={i.code} className={cn('flex items-center justify-between gap-4 py-2.5', (i.group || i.optional) && 'pl-6')}>
+      <span className="flex items-start gap-2 text-sm">
+        {verified(i.code) ? <CheckCircle2 className="mt-0.5 size-4 text-good" />
+          : <CircleDashed className={cn('mt-0.5 size-4', i.optional ? 'text-muted-foreground' : 'text-watch')} />}
+        <span>
+          {i.label}{extra && <span className="text-muted-foreground"> · {extra}</span>}
+          <span className="block text-xs text-muted-foreground">
+            Accepts {i.accepts.map(statusLabel).join(', ')} · {i.uploaded} uploaded{verified(i.code) ? ', verified' : ''}
+          </span>
+        </span>
+      </span>
+      {canUpload && <UploadRow appId={app.id} code={i.code} accepts={i.accepts} onDone={reload} />}
+    </li>
+  )
   const basis = app.checklist.basis
 
   return (
@@ -102,20 +123,17 @@ export function DocumentsTab({ app, reload }: TabProps) {
           )}
         </div>
         <ul className="divide-y divide-line">
-          {app.checklist.items.map((i) => (
-            <li key={i.code} className="flex items-center justify-between gap-4 py-2.5">
-              <span className="flex items-start gap-2 text-sm">
-                {verified(i.code) ? <CheckCircle2 className="mt-0.5 size-4 text-good" /> : <CircleDashed className="mt-0.5 size-4 text-watch" />}
-                <span>
-                  {i.label}
-                  <span className="block text-xs text-muted-foreground">
-                    Accepts {i.accepts.map(statusLabel).join(', ')} · {i.uploaded} uploaded{verified(i.code) ? ', verified' : ''}
-                  </span>
-                </span>
-              </span>
-              {canUpload && <UploadRow appId={app.id} code={i.code} accepts={i.accepts} onDone={reload} />}
-            </li>
+          {required.map((i) => row(i))}
+          {groups.map((g) => (
+            <Fragment key={g.group}>
+              <li className="flex items-start gap-2 py-2.5 text-sm">
+                {g.items.some((i) => verified(i.code)) ? <CheckCircle2 className="mt-0.5 size-4 text-good" /> : <CircleDashed className="mt-0.5 size-4 text-watch" />}
+                <span>{g.items[0].group_label ?? 'One of'}: one of these</span>
+              </li>
+              {g.items.map((i) => row(i))}
+            </Fragment>
           ))}
+          {optional.map((i) => row(i, 'if available'))}
           {app.checklist.waived.map((w) => (
             <li key={w.code} className="flex items-start gap-2 py-2.5 text-sm text-muted-foreground">
               <MinusCircle className="mt-0.5 size-4" />
@@ -123,7 +141,7 @@ export function DocumentsTab({ app, reload }: TabProps) {
                 {w.label}
                 <span className="block text-xs">
                   Not needed: {basis?.kyc_current && ['PAN_CARD', 'ADDRESS_PROOF'].includes(w.code) ? 'from verified KYC'
-                    : basis?.income_at_bob && w.code === 'BANK_STATEMENT_6M' ? 'salary credited at the bank' : 'already held'}
+                    : w.code === 'BANK_STATEMENT_6M' ? 'the salary is credited to this Bank of Baroda account' : 'already held'}
                 </span>
               </span>
             </li>

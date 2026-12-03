@@ -27,6 +27,8 @@ REQUIRED = [
 ]
 DOC_APPLIES = {"ALL", "SALARIED", "SELF_EMPLOYED", "PENSIONER"}
 DOC_WAIVERS = {"ETB_KYC_CURRENT", "ETB_INCOME_AT_BOB"}
+# `one_of`: documents sharing a group name are alternatives (any one satisfies the group); `optional`: listed and accepted, never required
+DOC_KEYS = {"code", "label", "applies", "waived_if", "one_of", "optional"}
 
 
 class RuleSetError(ValueError):
@@ -118,10 +120,35 @@ def validate(content: dict) -> RuleSet:
     for d in docs:
         if not d.get("label") or not set(d.get("applies") or []) <= DOC_APPLIES or not d.get("applies") or not set(d.get("waived_if") or []) <= DOC_WAIVERS:
             raise RuleSetError(f"documents.required: bad entry {d.get('code')}")
+        if ("one_of" in d and not isinstance(d["one_of"], str)) or ("optional" in d and not isinstance(d["optional"], bool)):
+            raise RuleSetError(f"documents.required: bad entry {d.get('code')}")
+        if d.get("optional") and d.get("one_of"):
+            raise RuleSetError(f"documents.required: {d['code']} cannot be both optional and one of a group")
+    groups = {d["one_of"] for d in docs if d.get("one_of")}
+    if any(sum(1 for d in docs if d.get("one_of") == g) < 2 for g in groups):
+        raise RuleSetError("documents.required: a one_of group needs at least two documents")
     if params["tenure.min_months"]["value"] > params["tenure.max_months"]["value"] or params["loan.min_amount"]["value"] > params["loan.max_amount"]["value"]:
         raise RuleSetError("minimum exceeds maximum")
     return RuleSet(content)
 
 
+def unverified(content: dict) -> dict:
+    """A copy with every VERIFIED value turned back into a labelled assumption (its source dropped): the rules as they were before the
+    policy monitor confirmed anything. For tests of the confirmation path."""
+    out = json.loads(json.dumps(content))
+    for group in [out["parameters"], *out.get("segment_overrides", {}).values()]:
+        for p in group.values():
+            if p.get("confidence") == "VERIFIED":
+                p["confidence"] = "DEMO_ASSUMPTION"
+                p.pop("source", None)
+    return out
+
+
 def load(scheme: str = "baroda_personal_loan") -> RuleSet:
-    return validate(yaml.safe_load((SCHEMES / f"{scheme}.yaml").read_text(encoding="utf-8")))
+    rs = validate(yaml.safe_load((SCHEMES / f"{scheme}.yaml").read_text(encoding="utf-8")))
+    # a scheme file may not carry unknown document keys: an unquoted comma in a YAML label silently splits it into a stray key
+    # (checked here, not in validate(), because rule sets stored before version 10 carry one such key and must stay readable)
+    for d in rs.raw("documents.required")["value"]:
+        if set(d) - DOC_KEYS:
+            raise RuleSetError(f"documents.required: {d.get('code')} has unknown keys {sorted(set(d) - DOC_KEYS)}; quote a label that contains a comma")
+    return rs

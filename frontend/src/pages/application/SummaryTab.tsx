@@ -77,6 +77,17 @@ export function SummaryTab({ app, reload }: TabProps) {
               </>
             )}
           </div>
+          {!ntb && (
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-0.5 accent-brand" checked={app.income_credited_here}
+                onChange={(e) => run(() => api(`/applications/${app.id}/income-account`, { method: 'PATCH', body: { income_credited_here: e.target.checked } }),
+                  { ok: 'Saved', onDone: reload })} />
+              <span>
+                Salary is credited to this Bank of Baroda account
+                <span className="block text-xs text-muted-foreground">Then no bank statement is needed, and the bank's own record of the salary is used.</span>
+              </span>
+            </label>
+          )}
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={save} disabled={saving}>{saving && <Loader2 className="animate-spin" />} Save details</Button>
             <Button disabled={app.intake.missing_details.length > 0}
@@ -108,6 +119,7 @@ export function SummaryTab({ app, reload }: TabProps) {
             <Row k="Monthly net income" v={inr(app.declared.monthly_net)} />
             <Row k="EMIs to other lenders" v={inr(app.declared.other_lender_emi)} />
             <Row k="Credit history" v={app.declared.credit_history ? CREDIT_HISTORY[app.declared.credit_history] : null} />
+            {!ntb && <Row k="Salary credited here" v={app.income_credited_here ? 'Yes, to this Bank of Baroda account' : 'No'} />}
             <Row k="Intake completed" v={app.intake.completed ? dateTimeIN(app.intake.completed_at) : 'Not yet'} />
           </dl>
           <h3 className="pt-2 text-sm font-medium">Terms</h3>
