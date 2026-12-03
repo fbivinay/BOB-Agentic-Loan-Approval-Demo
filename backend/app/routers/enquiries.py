@@ -18,12 +18,14 @@ from pydantic import BaseModel, Field, model_validator
 
 from app import bank_statement, income_proof, jobs
 from app.auth import Staff, require_any_permission, require_permission
+from app.config import settings
 from app.db import get_conn, staff_tx
 from app.lakehouse import get_lakehouse
 from app.storage import MAX_BYTES, get_storage, sniff
 from app.policy import indicative, ruleset
 
 router = APIRouter(tags=["enquiries"])
+MAX_INCOME_DOCUMENTS = 12  # ITRs for 2 years, slips for 3 months, statements: room for all, not for a flood
 EXTENSIONS_OF = {"pdf": {"pdf"}, "png": {"png"}, "jpg": {"jpg", "jpeg"}}  # a file name must match what its bytes are
 SCHEME = "baroda_personal_loan"
 EMPLOYMENT = Literal["SALARIED_PRIVATE", "SALARIED_GOVT", "SALARIED_PSU", "SELF_EMPLOYED_PROFESSIONAL", "SELF_EMPLOYED_BUSINESS", "PENSIONER"]
@@ -415,8 +417,10 @@ def update_enquiry(enquiry_id: UUID, body: EnquiryUpdate, staff: Staff = Depends
             raise HTTPException(422, "A new-to-bank customer has no Bank of Baroda account for the income to be credited to")
         inputs["income_credited_here"] = body.income_credited_here
     if body.declared_net_income is not None:
+        if not (inputs.get("income_credited_here") and row["bank_relationship"] == "ETB"):
+            raise HTTPException(422, "A declared income is taken only when the salary is credited to this Bank of Baroda account (it is checked against its statement)")
         inputs["declared_net_income"] = str(body.declared_net_income)
-    if body.income_credited_here is False and "income_check" in row["indicative"]["inputs"]:
+    if not inputs.get("income_credited_here") and "income_check" in row["indicative"]["inputs"]:
         inputs["declared_net_income"] = None  # the declaration goes with the tick (enquiries from before the tick keep theirs)
     inputs = with_statement(conn, inputs, row["customer_id"] if row["bank_relationship"] == "ETB" else None, rs, today)
     est = compute(rs, row, inputs, today)
@@ -481,6 +485,8 @@ def save_income_proof(conn, storage, deps, staff: Staff, enquiry_id: UUID, doc_t
     row = load(conn, enquiry_id)
     if row["status"] != "DRAFT":
         raise HTTPException(409, f"Income proof can be added only to a DRAFT enquiry (this one is {row['status']})")
+    if len(row["income_documents"]) >= MAX_INCOME_DOCUMENTS:
+        raise HTTPException(409, f"An enquiry takes at most {MAX_INCOME_DOCUMENTS} income documents")
     mime, ext = kind
     try:
         fields, how = income_proof.fields_of(conn, deps, doc_type, data, mime)
@@ -489,19 +495,34 @@ def save_income_proof(conn, storage, deps, staff: Staff, enquiry_id: UUID, doc_t
         reading = {"kind": income_proof.LABEL[doc_type], "not_read": str(e)}
     doc_id = uuid4()
     path = f"enquiries/{enquiry_id}/{doc_id}.{ext}"
-    storage.put(path, data, mime)
     docs = [*row["income_documents"], {"doc_type": doc_type, "reading": reading}]
     income, source = income_proof.document_income(docs)
     rs = active_rule_set(conn)
     inputs = dict(row["indicative"]["inputs"]) | {"document_income": str(income) if income is not None else None, "document_income_source": source}
     inputs["documents_available"] = sorted((set(inputs["documents_available"]) & known_codes(rs)) | {income_proof.REQUIREMENT[doc_type]})
     est = compute(rs, row, inputs, today)
-    with staff_tx(conn, staff.user_id, staff.role):
-        conn.execute("INSERT INTO enquiry_documents (id, enquiry_id, doc_type, original_name, mime_type, size_bytes, sha256, storage_path, reading, uploaded_by) "
-                     "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", (doc_id, enquiry_id, doc_type, name, mime, len(data), hashlib.sha256(data).hexdigest(),
-                                                                         path, json.dumps(reading), staff.user_id))
-        conn.execute("UPDATE enquiries SET indicative = %s, docs_checklist = %s, version = version + 1, updated_at = now() WHERE id = %s",
-                     (json.dumps(est), json.dumps(est["documents"]), enquiry_id))
+    stored = False
+    try:
+        with staff_tx(conn, staff.user_id, staff.role):
+            # the same daily upload limits as application documents, counted only for a file that is really kept
+            for service, cap in (("upload", settings.upload_daily_cap), (f"upload:staff:{staff.user_id}", settings.upload_daily_cap_per_staff)):
+                if not conn.execute("SELECT take_budget(%s, %s) AS ok", (service, cap)).fetchone()["ok"]:
+                    raise HTTPException(429, f"The daily upload limit ({cap}{' for this account' if ':' in service else ''}) has been reached; try again tomorrow (IST)")
+            # still a draft, and nobody changed it while the document was read
+            done = conn.execute("UPDATE enquiries SET indicative = %s, docs_checklist = %s, version = version + 1, updated_at = now() "
+                                "WHERE id = %s AND status = 'DRAFT' AND version = %s RETURNING id",
+                                (json.dumps(est), json.dumps(est["documents"]), enquiry_id, row["version"])).fetchone()
+            if done is None:
+                raise HTTPException(409, "The enquiry changed while the document was being read. Reload it and upload again.")
+            conn.execute("INSERT INTO enquiry_documents (id, enquiry_id, doc_type, original_name, mime_type, size_bytes, sha256, storage_path, reading, uploaded_by) "
+                         "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", (doc_id, enquiry_id, doc_type, name, mime, len(data), hashlib.sha256(data).hexdigest(),
+                                                                             path, json.dumps(reading), staff.user_id))
+            storage.put(path, data, mime)  # inside the transaction: a storage failure leaves no record pointing at nothing
+            stored = True
+    except Exception:
+        if stored:  # stored, but the record did not commit: remove the orphan
+            storage.remove(path)
+        raise
     return view(load(conn, enquiry_id))
 
 
