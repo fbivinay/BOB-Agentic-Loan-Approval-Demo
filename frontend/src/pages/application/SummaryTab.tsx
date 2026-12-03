@@ -116,7 +116,7 @@ export function SummaryTab({ app, reload }: TabProps) {
         <section className="card space-y-3">
           <h2 className="section-head">Declared at the enquiry</h2>
           <dl className="grid grid-cols-[10rem_1fr] gap-y-1.5 text-sm">
-            <Row k="Monthly net income" v={inr(app.declared.monthly_net)} />
+            {app.declared.monthly_net && <Row k="Monthly net income" v={inr(app.declared.monthly_net)} />}
             <Row k="EMIs to other lenders" v={inr(app.declared.other_lender_emi)} />
             <Row k="Credit history" v={app.declared.credit_history ? CREDIT_HISTORY[app.declared.credit_history] : null} />
             {!ntb && <Row k="Salary credited here" v={app.income_credited_here ? 'Yes, to this Bank of Baroda account' : 'No'} />}

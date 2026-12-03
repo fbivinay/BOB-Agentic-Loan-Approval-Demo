@@ -1,0 +1,98 @@
+"""Income proof at the enquiry: read an ITR, salary slip or bank statement and keep just the main figures.
+
+The same reading as an application document (docproc): a PDF's own text layer, then the AI extracts the fields; a scan or photo is read by
+the AI from the image; the dataset's degraded scans use their prepared values. Every figure is the AI's reading, unverified until a person
+checks the document in the application. Nothing is computed from what is not printed.
+"""
+
+import hashlib
+import re
+from decimal import Decimal, InvalidOperation
+
+from app import docproc
+
+LABEL = {"ITR": "Income tax return", "SALARY_SLIP": "Salary slip", "BANK_STATEMENT": "Bank statement"}
+REQUIREMENT = {"ITR": "ITR_2Y", "SALARY_SLIP": "SALARY_SLIPS_3M", "BANK_STATEMENT": "BANK_STATEMENT_6M"}  # where it goes in the application
+
+
+class NotRead(Exception):
+    """The document could not be read now (AI budget, rate limit, or nothing legible): the file is kept and can be read again."""
+
+
+def _num(v) -> Decimal | None:
+    try:
+        return Decimal(str(v)) if v not in (None, "") else None
+    except InvalidOperation:
+        return None
+
+
+def _words(s: str | None) -> set[str]:
+    return {w for w in re.sub(r"[^a-z ]", " ", (s or "").lower()).split() if len(w) > 1}
+
+
+def name_matches(printed: str | None, applicant: str) -> bool | None:
+    """Every word of the shorter name appears in the other (initials and order aside). None when no name was printed."""
+    a, b = _words(printed), _words(applicant)
+    if not a:
+        return None
+    small, big = sorted((a, b), key=len)
+    return bool(small) and small <= big
+
+
+def fields_of(conn, deps, doc_type: str, data: bytes, mime: str) -> tuple[dict, str]:
+    """{field: value} as read, and how it was read."""
+    from app.jobs import Retry, _gemini
+
+    spec, sha = docproc.FIELDS[doc_type], hashlib.sha256(data).hexdigest()
+    pages = docproc.embedded_text(data) if mime == "application/pdf" else None
+    try:
+        if not pages:
+            prepared = deps.store.prepared_values(sha)
+            if prepared:
+                return {k: docproc.normalise(spec[k][0], prepared.get(k))[0] for k in spec}, "Prepared data for this sample scan"
+            if deps.gemini is None:
+                raise NotRead("AI reading is not configured")
+            reading = _gemini(conn, deps, lambda g: g.read(doc_type, data, mime))
+            if not any(p.strip() for p in reading.pages):
+                raise NotRead("no readable text was found on the image")
+            rows = docproc.check_and_shape(doc_type, docproc.Extraction(fields=reading.fields), reading.pages, {})
+            return {r["field"]: r["value"] for r in rows}, "Read by AI from the image"
+        if deps.gemini is None:
+            raise NotRead("AI reading is not configured")
+        redacted, mapping = docproc.redact(pages)
+        extraction = _gemini(conn, deps, lambda g: g.extract(doc_type, redacted))
+        rows = docproc.check_and_shape(doc_type, extraction, pages, mapping)
+        return {r["field"]: r["value"] for r in rows}, "Read by AI from the PDF's text"
+    except Retry as e:
+        raise NotRead(e.note) from None
+
+
+def summarise(doc_type: str, f: dict, applicant_name: str) -> dict:
+    """The main information: whose document, which period, and the monthly income it shows."""
+    if doc_type == "SALARY_SLIP":
+        name, issuer, period, monthly, basis = f.get("employee_name"), f.get("employer"), f.get("month"), _num(f.get("net")), "net pay"
+        extra = {"gross": f.get("gross"), "deductions": f.get("deductions")}
+    elif doc_type == "ITR":
+        gross = _num(f.get("gross_total_income"))
+        name, issuer, period, basis = f.get("name"), None, f"Assessment year {f['assessment_year']}" if f.get("assessment_year") else None, "gross total income ÷ 12"
+        monthly, extra = (gross / 12).quantize(Decimal("1")) if gross else None, {"gross_total_income": f.get("gross_total_income"), "pan": f.get("pan")}
+    else:
+        months = docproc.statement_months(f.get("period"))
+        total, emis = _num(f.get("income_credit_total")), _num(f.get("emi_debit_total"))
+        name, issuer, period, basis = f.get("account_holder"), f.get("institution"), f.get("period"), "income credits per month"
+        monthly = (total / months).quantize(Decimal("1")) if total and months else None
+        extra = {"emi_per_month": str((emis / months).quantize(Decimal("1"))) if emis is not None and months else None, "months": months}
+    return {"kind": LABEL[doc_type], "name": name, "name_matches": name_matches(name, applicant_name), "issuer": issuer, "period": period,
+            "monthly_income": str(monthly) if monthly is not None else None, "basis": basis, **{k: v for k, v in extra.items() if v is not None}}
+
+
+def document_income(docs: list[dict]) -> tuple[Decimal | None, str | None]:
+    """The monthly income the enquiry uses, in the order the bank checks it: the latest ITR, then salary slips (their average), then the
+    bank statement. From the AI's reading: unverified."""
+    read = [d for d in docs if (d.get("reading") or {}).get("monthly_income")]
+    for kind in ("ITR", "SALARY_SLIP", "BANK_STATEMENT"):
+        found = [Decimal(d["reading"]["monthly_income"]) for d in read if d["doc_type"] == kind]
+        if found:
+            value = found[-1] if kind == "ITR" else (sum(found) / len(found)).quantize(Decimal("1"))
+            return value, LABEL[kind]
+    return None, None

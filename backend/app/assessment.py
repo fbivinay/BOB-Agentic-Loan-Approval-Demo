@@ -172,8 +172,6 @@ def build_graph(conn, deps, start: str = "load_application"):
             "FROM applications ap JOIN applicants a ON a.id = ap.applicant_id WHERE ap.id = %s", (state["application_id"],)).fetchone()
         if app is None or app["status"] != "DOCS_VERIFIED":
             raise NotReady(f"application is {app['status'] if app else 'missing'}, not DOCS_VERIFIED")
-        if app["declared_monthly_net"] is None:
-            raise ValueError("the application has no declared monthly net income")
         rs_id = (app["documents_checklist"] or {}).get("rule_set_id")
         row = conn.execute("SELECT id, content FROM policy_rule_sets WHERE id = %s AND status IN ('ACTIVE', 'RETIRED')", (rs_id,)).fetchone() if rs_id else None
         if row is None:
@@ -216,6 +214,13 @@ def build_graph(conn, deps, start: str = "load_application"):
 
     def gather_evidence(state: State) -> dict:
         app, credit = state["app"], state["credit"] or {}
+        if app["bank_relationship"] == "ETB" and app.get("income_credited_here") and credit.get("customer_id"):
+            # the bank's own statement of the account (last 6 months) is what this bank sees paid in
+            from app import bank_statement
+
+            st = bank_statement.summary(bank_statement.last_months(conn, app["customer_id"], state["today"]))
+            credit = {**credit, "avg_salary_credit_6m": st["average"], "salary_credit_months_6m": st["months_with_income"],
+                      "avg_business_receipts_6m": st["average"], "business_receipt_months_6m": st["months_with_income"]}
         inc = income_evidence(app, credit if credit.get("customer_id") else None, state["documents"])
         obl = obligations(app, credit if credit.get("customer_id") or state.get("credit_profile") else None)
         ev = {"income": inc, "obligations": obl}

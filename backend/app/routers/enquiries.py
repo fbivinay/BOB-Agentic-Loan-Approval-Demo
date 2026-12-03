@@ -12,15 +12,19 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, model_validator
 
+from app import bank_statement, income_proof, jobs
 from app.auth import Staff, require_any_permission, require_permission
 from app.db import get_conn, staff_tx
 from app.lakehouse import get_lakehouse
+from app.storage import MAX_BYTES, get_storage, sniff
 from app.policy import indicative, ruleset
 
 router = APIRouter(tags=["enquiries"])
+EXTENSIONS_OF = {"pdf": {"pdf"}, "png": {"png"}, "jpg": {"jpg", "jpeg"}}  # a file name must match what its bytes are
 SCHEME = "baroda_personal_loan"
 EMPLOYMENT = Literal["SALARIED_PRIVATE", "SALARIED_GOVT", "SALARIED_PSU", "SELF_EMPLOYED_PROFESSIONAL", "SELF_EMPLOYED_BUSINESS", "PENSIONER"]
 HISTORY = Literal["ESTABLISHED", "LIMITED", "NONE", "UNKNOWN"]
@@ -40,19 +44,19 @@ class NewApplicant(BaseModel):
                      description="required: the credit check is the first step of an enquiry. The synthetic SYNP form, or a real PAN when testing")
     residency_status: Literal["RESIDENT", "NRI"] = "RESIDENT"
     employment_type: EMPLOYMENT
-    declared_net_income: Decimal = Field(gt=0, le=Decimal("100000000"), max_digits=12, decimal_places=2)
 
 
 class EnquiryCreate(BaseModel):
     customer_id: str | None = Field(default=None, pattern=r"^BOB-C\d{4}$")
     applicant: NewApplicant | None = None
-    declared_net_income: Decimal | None = Field(default=None, gt=0, le=Decimal("100000000"), max_digits=12, decimal_places=2)
-    declared_credit_history: HISTORY = "UNKNOWN"
-    other_lender_emi: Decimal = Field(default=Decimal(0), ge=0, le=Decimal("10000000"), max_digits=12, decimal_places=2)
+    # what used to be declared (income, EMIs to other lenders, credit history) is no longer asked: the CIBIL check gives the EMIs and the
+    # history, and the income comes from the ITR, salary slips or bank statement at assessment
     requested_amount: Decimal = Field(gt=0, le=Decimal("10000000"), max_digits=12, decimal_places=2)
     requested_tenure_months: int = Field(ge=1, le=360)
     documents_available: list[str] = Field(default_factory=list, max_length=20)
     income_credited_here: bool = Field(default=False, description="existing customer only: staff confirm the income is credited to this Bank of Baroda account")
+    declared_net_income: Decimal | None = Field(default=None, gt=0, le=Decimal("100000000"), max_digits=12, decimal_places=2,
+                                                description="with the tick only: the income the customer declares, checked against this bank's statement")
 
     @model_validator(mode="after")
     def one_person(self):
@@ -63,13 +67,11 @@ class EnquiryCreate(BaseModel):
 
 class EnquiryUpdate(BaseModel):
     expected_version: int
-    declared_net_income: Decimal | None = Field(default=None, gt=0, le=Decimal("100000000"), max_digits=12, decimal_places=2)
-    declared_credit_history: HISTORY | None = None
-    other_lender_emi: Decimal | None = Field(default=None, ge=0, le=Decimal("10000000"), max_digits=12, decimal_places=2)
     requested_amount: Decimal | None = Field(default=None, gt=0, le=Decimal("10000000"), max_digits=12, decimal_places=2)
     requested_tenure_months: int | None = Field(default=None, ge=1, le=360)
     documents_available: list[str] | None = Field(default=None, max_length=20)
     income_credited_here: bool | None = None
+    declared_net_income: Decimal | None = Field(default=None, gt=0, le=Decimal("100000000"), max_digits=12, decimal_places=2)
 
 
 class Convert(BaseModel):
@@ -79,6 +81,24 @@ class Convert(BaseModel):
 
 class Recheck(BaseModel):
     expected_version: int
+
+
+class IncomeCheck(BaseModel):
+    customer_id: str = Field(pattern=r"^BOB-C\d{4}$")
+    declared_net_income: Decimal | None = Field(default=None, gt=0, le=Decimal("100000000"), max_digits=12, decimal_places=2)
+
+
+class CreditPreview(BaseModel):
+    """Whose CIBIL score to check on the new enquiry form: an existing customer by ID, a new one by PAN and date of birth."""
+    customer_id: str | None = Field(default=None, pattern=r"^BOB-C\d{4}$")
+    pan: str | None = Field(default=None, pattern=r"^(SYNP\d{7}[A-Z]|[A-Z]{5}\d{4}[A-Z])$")
+    date_of_birth: date | None = None
+
+    @model_validator(mode="after")
+    def who(self):
+        if not self.customer_id and not (self.pan and self.date_of_birth):
+            raise ValueError("give the customer ID, or the PAN and date of birth of a new customer")
+        return self
 
 
 class Close(BaseModel):
@@ -121,7 +141,35 @@ def credit_check(conn, lakehouse, today: date, *, customer_id: str | None = None
     except Exception:  # noqa: BLE001  the lakehouse or bureau stand-in is unreachable: the enquiry goes on without a score
         return None
     return {"score": p["score"], "history_status": p["history_status"], "source": p["source"], "period_start": p["period_start"],
-            "checked_on": today.isoformat()}
+            "checked_on": today.isoformat(), "emi_total": str((p["profile"] or {}).get("total_monthly_obligations") or 0)}
+
+
+def with_statement(conn, inputs: dict, customer_id: str | None, rs, today: date) -> dict:
+    """An existing customer's own statement decides what the bank sees paid in (the last 6 months), and, when the income is said to be
+    credited here, the declared income is checked against it."""
+    if not customer_id:
+        return inputs
+    s = bank_statement.summary(bank_statement.last_months(conn, customer_id, today))
+    facts = (inputs.get("bank_facts") or {}) | {"observed_income": str(s["average"]) if s["average"] is not None else None,
+                                                "observed_income_months": s["months_with_income"]}
+    declared = Decimal(inputs["declared_net_income"]) if inputs.get("declared_net_income") else None
+    tolerance = rs.param("income.evidence_tolerance_percent", "ETB_EST").value
+    check = bank_statement.check(declared, s, tolerance) if inputs.get("income_credited_here") else None
+    return inputs | {"bank_facts": facts, "income_check": check}
+
+
+HISTORY_OF = {"ESTABLISHED": "ESTABLISHED", "THIN": "LIMITED", "NO_HISTORY": "NONE"}
+
+
+def with_credit(inputs: dict, credit: dict | None) -> dict:
+    """The enquiry's inputs with the credit check: the EMIs to other lenders and the credit history come from the report, not from the
+    customer. An existing customer's Bank of Baroda EMIs are counted separately (bank_facts), so they are taken out of the report's total."""
+    out = dict(inputs) | {"credit": credit}
+    if credit is not None:
+        bob = Decimal((inputs.get("bank_facts") or {}).get("bob_emi_total") or 0)
+        out["other_lender_emi"] = str(max(Decimal(0), Decimal(credit.get("emi_total") or 0) - bob))
+        out["declared_credit_history"] = HISTORY_OF.get(credit.get("history_status"), "UNKNOWN")
+    return out
 
 
 def credit_for(conn, lakehouse, today: date, row: dict) -> dict | None:
@@ -136,14 +184,23 @@ def known_codes(rs) -> set[str]:
 
 
 def compute(rs, applicant: dict, inputs: dict, today: date) -> dict:
+    est = _compute(rs, applicant, inputs, today)
+    est["income_check"] = inputs.get("income_check")
+    if not inputs.get("declared_net_income") and inputs.get("document_income"):
+        est["notes"].insert(0, f"Income read by AI from the {inputs['document_income_source'].lower()}: {Decimal(inputs['document_income']):,.0f} a month. "
+                               "It is checked against the document at the application.")
+    return est
+
+
+def _compute(rs, applicant: dict, inputs: dict, today: date) -> dict:
     f = inputs.get("bank_facts") or {}
     unknown = set(inputs["documents_available"]) - known_codes(rs)
     if unknown:
         raise HTTPException(422, f"unknown document codes: {sorted(unknown)}")
     est = indicative.estimate(rs, indicative.EnquiryInput(
         bank_relationship=applicant["bank_relationship"], declared_credit_history=inputs["declared_credit_history"],
-        date_of_birth=applicant["date_of_birth"], employment_type=applicant["employment_type"], declared_net_income=Decimal(inputs["declared_net_income"]),
-        other_lender_emi=Decimal(inputs["other_lender_emi"]), requested_amount=Decimal(inputs["requested_amount"]), requested_tenure_months=int(inputs["requested_tenure_months"]),
+        date_of_birth=applicant["date_of_birth"], employment_type=applicant["employment_type"], declared_net_income=Decimal(inputs.get("declared_net_income") or inputs.get("document_income") or 0) or None,
+        other_lender_emi=Decimal(inputs.get("other_lender_emi") or 0), requested_amount=Decimal(inputs["requested_amount"]), requested_tenure_months=int(inputs["requested_tenure_months"]),
         as_of=today, bob_emi_total=Decimal(f["bob_emi_total"]) if f else None, observed_income=Decimal(f["observed_income"]) if f.get("observed_income") else None,
         observed_income_months=f.get("observed_income_months"), kyc_current=bool(f.get("kyc_current")),
         income_at_bob=applicant["bank_relationship"] == "ETB" and bool(inputs.get("income_credited_here")),
@@ -158,6 +215,7 @@ def load(conn, enquiry_id: UUID) -> dict:
                        "FROM enquiries e JOIN applicants a ON a.id = e.applicant_id WHERE e.id = %s", (enquiry_id,)).fetchone()
     if row is None:
         raise HTTPException(404, "Enquiry not found")
+    row["income_documents"] = conn.execute("SELECT * FROM enquiry_documents WHERE enquiry_id = %s ORDER BY uploaded_at", (enquiry_id,)).fetchall()
     return row
 
 
@@ -168,6 +226,8 @@ def view(row: dict) -> dict:
             "requested_amount": str(row["requested_amount"]), "requested_tenure_months": row["requested_tenure_months"],
             "indicative": row["indicative"], "documents": row["docs_checklist"],
             "converted_application_id": str(row["converted_application_id"]) if row["converted_application_id"] else None,
+            "income_documents": [{"id": str(d["id"]), "doc_type": d["doc_type"], "original_name": d["original_name"], "uploaded_at": d["uploaded_at"].isoformat(),
+                                  "reading": d["reading"], "carried": d["carried_to_document_id"] is not None} for d in row.get("income_documents", [])],
             "created_at": row["created_at"].isoformat(), "updated_at": row["updated_at"].isoformat()}
 
 
@@ -187,6 +247,47 @@ def search_customers(q: str = Query(min_length=3, max_length=60), staff: Staff =
     return {"query": q, "results": [{k: (str(v) if isinstance(v, (date, Decimal)) else v) for k, v in r.items()} for r in rows]}
 
 
+@router.get("/customers/suggest")
+def suggest_customers(q: str = Query(min_length=2, max_length=20), staff: Staff = Depends(require_permission("enquiry.manage")),
+                      lakehouse=Depends(get_lakehouse)):
+    """Existing customers whose customer ID begins with what has been typed, for suggestions while typing (two characters or more)."""
+    try:
+        rows = lakehouse.suggest(q)
+    except Exception as e:  # noqa: BLE001  the lakehouse is unreachable or misconfigured: say so plainly, without internal detail
+        raise HTTPException(503, f"Bank records are unavailable right now ({type(e).__name__}); try again shortly") from None
+    return {"query": q, "results": [{k: (str(v) if isinstance(v, (date, Decimal)) else v) for k, v in r.items()} for r in rows]}
+
+
+@router.post("/enquiries/income-check")
+def check_declared_income(body: IncomeCheck, staff: Staff = Depends(require_permission("enquiry.manage")), conn=Depends(get_conn),
+                          today: date = Depends(get_today)):
+    """Section 4, salary credited here: the declared monthly income against the last 6 months of this bank's statement."""
+    rs = active_rule_set(conn)
+    s = bank_statement.summary(bank_statement.last_months(conn, body.customer_id, today))
+    return bank_statement.check(body.declared_net_income, s, rs.param("income.evidence_tolerance_percent", "ETB_EST").value)
+
+
+@router.post("/enquiries/credit-check")
+def preview_credit(body: CreditPreview, staff: Staff = Depends(require_permission("enquiry.manage")), conn=Depends(get_conn),
+                   lakehouse=Depends(get_lakehouse), today: date = Depends(get_today)):
+    """Section 3 of a new enquiry: the CIBIL score, the rate for each score band and the EMIs already paid. The same monthly credit profile
+    the saved enquiry and the formal assessment read, so the figures never differ."""
+    rs = active_rule_set(conn)
+    if body.customer_id:
+        credit = credit_check(conn, lakehouse, today, customer_id=body.customer_id)
+    else:
+        if body.date_of_birth >= today:
+            raise HTTPException(422, "date of birth must be in the past")
+        credit = credit_check(conn, lakehouse, today, pan=body.pan, date_of_birth=body.date_of_birth)
+    if credit is None:
+        raise HTTPException(503, "The CIBIL score could not be checked: the credit records are unavailable or the PAN does not match them. Try again shortly.")
+    probe = indicative.EnquiryInput(bank_relationship="ETB" if body.customer_id else "NTB", declared_credit_history="UNKNOWN", date_of_birth=today,
+                                    employment_type="SALARIED_PRIVATE", declared_net_income=None, other_lender_emi=Decimal(0), requested_amount=Decimal(1),
+                                    requested_tenure_months=12, as_of=today, credit=credit)
+    return {"credit": {**credit, "score": -1 if credit["score"] is None else credit["score"]}, "rate_table": indicative.rate_table(rs, probe),
+            "foir_limit_percent": rs.foir_no_score(indicative.segment(probe))[0] if credit["score"] is None else rs.param("foir.max_percent", indicative.segment(probe)).value}
+
+
 @router.post("/enquiries", status_code=201)
 def create_enquiry(body: EnquiryCreate, staff: Staff = Depends(require_permission("enquiry.manage")), conn=Depends(get_conn), lakehouse=Depends(get_lakehouse),
                    today: date = Depends(get_today)):
@@ -197,13 +298,12 @@ def create_enquiry(body: EnquiryCreate, staff: Staff = Depends(require_permissio
             raise HTTPException(404, "No existing customer with that ID. A new-to-bank person is registered as a new applicant.")
         applicant = {"bank_relationship": "ETB", "date_of_birth": c["date_of_birth"], "employment_type": c["employment_type"], "is_staff": bool(c["is_staff"]),
                      "residency_status": c["residency_status"]}
-        income = body.declared_net_income or Decimal(str(c["declared_net_income"]))
         facts = bank_facts(c)
     else:
         a = body.applicant
         applicant = {"bank_relationship": "NTB", "date_of_birth": a.date_of_birth, "employment_type": a.employment_type, "is_staff": False,
                      "residency_status": a.residency_status}
-        income, facts = a.declared_net_income, None
+        facts = None
         if body.income_credited_here:
             raise HTTPException(422, "A new-to-bank customer has no Bank of Baroda account for the income to be credited to")
     if applicant["date_of_birth"] >= today:
@@ -211,9 +311,14 @@ def create_enquiry(body: EnquiryCreate, staff: Staff = Depends(require_permissio
     # the credit score, once everything else is accepted (a check is recorded for the PAN)
     credit = (credit_check(conn, lakehouse, today, customer_id=body.customer_id) if body.customer_id
               else credit_check(conn, lakehouse, today, pan=body.applicant.pan, date_of_birth=body.applicant.date_of_birth))
-    inputs = {"declared_net_income": str(income), "declared_credit_history": body.declared_credit_history, "other_lender_emi": str(body.other_lender_emi),
-              "requested_amount": str(body.requested_amount), "requested_tenure_months": body.requested_tenure_months,
-              "documents_available": sorted(set(body.documents_available)), "bank_facts": facts, "income_credited_here": body.income_credited_here, "credit": credit}
+    if body.declared_net_income is not None and not body.income_credited_here:
+        raise HTTPException(422, "A declared income is taken only when the salary is credited to this Bank of Baroda account (it is checked against its statement)")
+    inputs = with_credit({"declared_net_income": str(body.declared_net_income) if body.declared_net_income else None, "declared_credit_history": "UNKNOWN",
+                          "other_lender_emi": "0",
+                          "requested_amount": str(body.requested_amount), "requested_tenure_months": body.requested_tenure_months,
+                          "documents_available": sorted(set(body.documents_available)), "bank_facts": facts,
+                          "income_credited_here": body.income_credited_here}, credit)
+    inputs = with_statement(conn, inputs, body.customer_id, rs, today)
     est = compute(rs, applicant, inputs, today)
     with staff_tx(conn, staff.user_id, staff.role):
         if body.customer_id:
@@ -224,14 +329,15 @@ def create_enquiry(body: EnquiryCreate, staff: Staff = Depends(require_permissio
                 # an existing applicant record is reused as is: a draft never changes shared data that another application may depend on
                 "ON CONFLICT (customer_id) DO UPDATE SET customer_id = EXCLUDED.customer_id RETURNING id",
                 (c["customer_id"], c["full_name"], c["date_of_birth"], c["gender"], c["mobile"], c["email"], c["pan"], c["residency_status"], bool(c["is_staff"]),
-                 c["employment_type"], income, body.other_lender_emi, body.declared_credit_history, staff.user_id, c.get("address_line"), c.get("city"), c.get("state"), c.get("pincode"))).fetchone()["id"]
+                 c["employment_type"], None, Decimal(inputs["other_lender_emi"]), inputs["declared_credit_history"], staff.user_id, c.get("address_line"), c.get("city"),
+                 c.get("state"), c.get("pincode"))).fetchone()["id"]
         else:
             a = body.applicant
             aid = conn.execute(
                 "INSERT INTO applicants (bank_relationship, full_name, date_of_birth, gender, mobile, email, pan, residency_status, employment_type, declared_monthly_net, "
                 "existing_monthly_emi, declared_credit_history, created_by) VALUES ('NTB', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-                (a.full_name.strip(), a.date_of_birth, a.gender, a.mobile, a.email, a.pan, a.residency_status, a.employment_type, income, body.other_lender_emi,
-                 body.declared_credit_history, staff.user_id)).fetchone()["id"]
+                (a.full_name.strip(), a.date_of_birth, a.gender, a.mobile, a.email, a.pan, a.residency_status, a.employment_type, None,
+                 Decimal(inputs["other_lender_emi"]), inputs["declared_credit_history"], staff.user_id)).fetchone()["id"]
         eid = conn.execute("INSERT INTO enquiries (applicant_id, requested_amount, requested_tenure_months, indicative, docs_checklist, created_by) "
                            "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
                            (aid, body.requested_amount, body.requested_tenure_months, json.dumps(est), json.dumps(est["documents"]), staff.user_id)).fetchone()["id"]
@@ -294,7 +400,7 @@ def update_enquiry(enquiry_id: UUID, body: EnquiryUpdate, staff: Staff = Depends
     if row["status"] != "DRAFT":
         raise HTTPException(409, f"Only a DRAFT enquiry can be changed (this one is {row['status']})")
     inputs = dict(row["indicative"]["inputs"])
-    for k in ("declared_net_income", "declared_credit_history", "other_lender_emi", "requested_amount", "requested_tenure_months"):
+    for k in ("requested_amount", "requested_tenure_months"):
         v = getattr(body, k)
         if v is not None:
             inputs[k] = str(v) if isinstance(v, Decimal) else v
@@ -303,11 +409,16 @@ def update_enquiry(enquiry_id: UUID, body: EnquiryUpdate, staff: Staff = Depends
     else:  # a code retired by a later rule set (e.g. the one-year ITR) is dropped, not refused
         inputs["documents_available"] = sorted(set(inputs["documents_available"]) & known_codes(rs))
     if inputs.get("credit") is None:  # never checked (saved before the check) or the check failed: try again now
-        inputs["credit"] = credit_for(conn, lakehouse, today, row)
+        inputs = with_credit(inputs, credit_for(conn, lakehouse, today, row))
     if body.income_credited_here is not None:
         if body.income_credited_here and row["bank_relationship"] != "ETB":
             raise HTTPException(422, "A new-to-bank customer has no Bank of Baroda account for the income to be credited to")
         inputs["income_credited_here"] = body.income_credited_here
+    if body.declared_net_income is not None:
+        inputs["declared_net_income"] = str(body.declared_net_income)
+    if body.income_credited_here is False and "income_check" in row["indicative"]["inputs"]:
+        inputs["declared_net_income"] = None  # the declaration goes with the tick (enquiries from before the tick keep theirs)
+    inputs = with_statement(conn, inputs, row["customer_id"] if row["bank_relationship"] == "ETB" else None, rs, today)
     est = compute(rs, row, inputs, today)
     with staff_tx(conn, staff.user_id, staff.role):
         done = conn.execute("UPDATE enquiries SET indicative = %s, docs_checklist = %s, requested_amount = %s, requested_tenure_months = %s, version = version + 1, updated_at = now() "
@@ -331,7 +442,7 @@ def recheck_credit(enquiry_id: UUID, body: Recheck, staff: Staff = Depends(requi
     credit = credit_for(conn, lakehouse, today, row)
     if credit is None:
         raise HTTPException(503, "The credit score could not be checked: the credit records are unavailable or the PAN does not match them. Try again shortly.")
-    inputs = dict(row["indicative"]["inputs"]) | {"credit": credit}
+    inputs = with_credit(dict(row["indicative"]["inputs"]), credit)
     inputs["documents_available"] = sorted(set(inputs["documents_available"]) & known_codes(rs))
     est = compute(rs, row, inputs, today)
     with staff_tx(conn, staff.user_id, staff.role):
@@ -343,8 +454,75 @@ def recheck_credit(enquiry_id: UUID, body: Recheck, staff: Staff = Depends(requi
     return view(load(conn, enquiry_id))
 
 
+@router.put("/enquiries/{enquiry_id}/documents", status_code=201)
+async def upload_income_proof(enquiry_id: UUID, request: Request, doc_type: Literal["ITR", "SALARY_SLIP", "BANK_STATEMENT"],
+                              file_name: str = Query(min_length=1, max_length=200), staff: Staff = Depends(require_permission("enquiry.manage")),
+                              conn=Depends(get_conn), storage=Depends(get_storage), deps=Depends(jobs.get_job_deps), today: date = Depends(get_today)):
+    """Income proof (section 4): stored, read by the AI for its main figures, and those figures used for the enquiry's estimate. The raw
+    file is the request body, as for application documents."""
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > MAX_BYTES:
+            raise HTTPException(413, f"Files are limited to {MAX_BYTES // (1024 * 1024)} MB")
+    kind = sniff(bytes(data[:16])) if data else None
+    if kind is None:
+        raise HTTPException(415, "Only PDF, PNG and JPEG files are accepted")
+    name = file_name.strip().replace("\\", "/").rsplit("/", 1)[-1]
+    if name.rsplit(".", 1)[-1].lower() not in EXTENSIONS_OF[kind[1]]:
+        raise HTTPException(415, f"The file's contents are {kind[0]}, which does not match its name")
+    return await run_in_threadpool(save_income_proof, conn, storage, deps, staff, enquiry_id, doc_type, name, kind, bytes(data), today)
+
+
+def save_income_proof(conn, storage, deps, staff: Staff, enquiry_id: UUID, doc_type: str, name: str, kind: tuple[str, str], data: bytes, today: date) -> dict:
+    import hashlib
+    from uuid import uuid4
+
+    row = load(conn, enquiry_id)
+    if row["status"] != "DRAFT":
+        raise HTTPException(409, f"Income proof can be added only to a DRAFT enquiry (this one is {row['status']})")
+    mime, ext = kind
+    try:
+        fields, how = income_proof.fields_of(conn, deps, doc_type, data, mime)
+        reading = income_proof.summarise(doc_type, fields, row["full_name"]) | {"read_how": how}
+    except income_proof.NotRead as e:
+        reading = {"kind": income_proof.LABEL[doc_type], "not_read": str(e)}
+    doc_id = uuid4()
+    path = f"enquiries/{enquiry_id}/{doc_id}.{ext}"
+    storage.put(path, data, mime)
+    docs = [*row["income_documents"], {"doc_type": doc_type, "reading": reading}]
+    income, source = income_proof.document_income(docs)
+    rs = active_rule_set(conn)
+    inputs = dict(row["indicative"]["inputs"]) | {"document_income": str(income) if income is not None else None, "document_income_source": source}
+    inputs["documents_available"] = sorted((set(inputs["documents_available"]) & known_codes(rs)) | {income_proof.REQUIREMENT[doc_type]})
+    est = compute(rs, row, inputs, today)
+    with staff_tx(conn, staff.user_id, staff.role):
+        conn.execute("INSERT INTO enquiry_documents (id, enquiry_id, doc_type, original_name, mime_type, size_bytes, sha256, storage_path, reading, uploaded_by) "
+                     "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", (doc_id, enquiry_id, doc_type, name, mime, len(data), hashlib.sha256(data).hexdigest(),
+                                                                         path, json.dumps(reading), staff.user_id))
+        conn.execute("UPDATE enquiries SET indicative = %s, docs_checklist = %s, version = version + 1, updated_at = now() WHERE id = %s",
+                     (json.dumps(est), json.dumps(est["documents"]), enquiry_id))
+    return view(load(conn, enquiry_id))
+
+
+def carry_income_proof(conn, storage, staff: Staff, enquiry_id: UUID, app_id: UUID) -> int:
+    """At conversion the enquiry's income proof becomes the application's documents (read and verified there as any upload is)."""
+    from app.routers.applications import save_document
+
+    carried = 0
+    for d in conn.execute("SELECT * FROM enquiry_documents WHERE enquiry_id = %s AND carried_to_document_id IS NULL ORDER BY uploaded_at", (enquiry_id,)).fetchall():
+        ext = d["storage_path"].rsplit(".", 1)[-1]
+        doc = save_document(conn, storage, staff, app_id, income_proof.REQUIREMENT[d["doc_type"]], d["doc_type"], d["original_name"], d["mime_type"], ext,
+                            storage.get(d["storage_path"]))
+        with staff_tx(conn, staff.user_id, staff.role):
+            conn.execute("UPDATE enquiry_documents SET carried_to_document_id = %s WHERE id = %s", (doc["id"], d["id"]))
+        carried += 1
+    return carried
+
+
 @router.post("/enquiries/{enquiry_id}/convert", status_code=201)
-def convert_enquiry(enquiry_id: UUID, body: Convert, staff: Staff = Depends(require_permission("application.intake")), conn=Depends(get_conn)):
+def convert_enquiry(enquiry_id: UUID, body: Convert, background: BackgroundTasks, staff: Staff = Depends(require_permission("application.intake")),
+                    conn=Depends(get_conn), storage=Depends(get_storage), deps=Depends(jobs.get_job_deps)):
     """The customer has chosen to apply formally. Creates the application (INTAKE) and its requested terms; nothing else starts."""
     with staff_tx(conn, staff.user_id, staff.role):
         row = conn.execute("SELECT * FROM enquiries WHERE id = %s FOR UPDATE", (enquiry_id,)).fetchone()
@@ -359,11 +537,14 @@ def convert_enquiry(enquiry_id: UUID, body: Convert, staff: Staff = Depends(requ
         inp = ind["inputs"]  # the draft's declared figures are frozen onto the application
         app = conn.execute("INSERT INTO applications (enquiry_id, applicant_id, requested_amount, requested_tenure_months, declared_monthly_net, existing_monthly_emi, "
                            "declared_credit_history, income_credited_here, created_by) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id, reference, status, version",
-                           (enquiry_id, row["applicant_id"], row["requested_amount"], row["requested_tenure_months"], Decimal(inp["declared_net_income"]),
-                            Decimal(inp["other_lender_emi"]), inp["declared_credit_history"], bool(inp.get("income_credited_here")), staff.user_id)).fetchone()
+                           (enquiry_id, row["applicant_id"], row["requested_amount"], row["requested_tenure_months"],
+                            Decimal(inp["declared_net_income"]) if inp.get("declared_net_income") else None,
+                            Decimal(inp.get("other_lender_emi") or 0), inp["declared_credit_history"], bool(inp.get("income_credited_here")), staff.user_id)).fetchone()
         conn.execute("INSERT INTO application_terms (application_id, kind, amount, rate_bp, tenure_months, created_by) VALUES (%s, 'REQUESTED', %s, %s, %s, %s)",
                      (app["id"], row["requested_amount"], rate_bp, row["requested_tenure_months"], staff.user_id))
         conn.execute("UPDATE enquiries SET status = 'CONVERTED', converted_application_id = %s, version = version + 1, updated_at = now() WHERE id = %s", (app["id"], enquiry_id))
+    if carry_income_proof(conn, storage, staff, enquiry_id, app["id"]) and deps.kick:
+        background.add_task(jobs.drain, deps, 5)  # the carried files are read for the application at once
     return {"application_id": str(app["id"]), "reference": app["reference"], "status": app["status"], "version": app["version"],
             "warnings": [] if ind.get("likely_eligible") else ["The indicative check suggested the customer may not be eligible; the formal assessment will decide."]}
 

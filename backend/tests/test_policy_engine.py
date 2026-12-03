@@ -413,3 +413,12 @@ def test_rule_sets_before_version_11_keep_the_general_limit_for_no_score():
     del content["parameters"]["foir.max_percent_no_score"]
     old = r.validate(content | {"version": 10})
     assert old.foir_no_score("ETB_NTC") == (50, "foir.max_percent")
+
+
+def test_without_a_declared_income_the_verified_evidence_is_the_income():
+    a = e.evaluate(RS, good("ETB_EST", declared_net_income=None))
+    s = statuses(a)
+    assert s["R04"] == SKIPPED and s["R05"] == PASS and a.figures["income_used"] == D("60000.00") and a.recommendation == e.REC_OK
+    none = e.evaluate(RS, good("ETB_EST", declared_net_income=None, income_evidence_monthly=None, income_evidence_months=None))
+    s = statuses(none)
+    assert s["R05"] == REVIEW and s["R10"] == REVIEW and none.recommendation == e.REC_REFER  # referred, never declined, for lack of income

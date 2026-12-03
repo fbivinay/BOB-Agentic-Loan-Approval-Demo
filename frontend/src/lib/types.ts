@@ -2,6 +2,13 @@
 
 export type DocItem = { code: string; label: string; reason?: string }
 export type DocGroup = { group: string; label: string; options: DocItem[] }
+// The declared income against this bank's own statement (salary credited here)
+export type IncomeCheck = { verdict: 'MATCHES' | 'DIFFERS' | 'NO_INCOME' | 'NO_STATEMENT' | 'NOT_DECLARED'; text: string; declared: string | null
+  average: string | null; months: number; months_with_income: number; payer: string | null; difference_percent?: string
+  by_month: { month: string; income: string; credits: number }[] }
+// What the AI read from an income document at the enquiry (unverified until the application)
+export type IncomeReading = { kind: string; name?: string | null; name_matches?: boolean | null; issuer?: string | null; period?: string | null
+  monthly_income?: string | null; basis?: string; emi_per_month?: string; read_how?: string; not_read?: string }
 
 export type Indicative = {
   disclaimer: string
@@ -10,24 +17,25 @@ export type Indicative = {
   as_of: string
   likely_eligible: boolean
   notes: string[]
-  income_used: string
+  income_used: string | null
   existing_emis: string
   rate_range_percent: [string, string]
   rate_basis: string
   tenure_options_months: number[]
   max_tenure_months: number | null
-  indicative_max_amount: string
+  indicative_max_amount: string | null
   indicative_by_tenure: Record<string, string>
   requested: { amount: string; tenure_months: number }
   indicative_for_request: { amount: string; tenure_months: number | null; emi_range: [string, string] | null }
   // the credit check at the enquiry: score -1 = checked, no score; null = not checked (no PAN). Absent on enquiries saved before rule set v11
-  credit?: { score: number; history_status: string | null; source: string | null; checked_for: string | null; checked_on?: string | null } | null
+  credit?: { score: number; history_status: string | null; source: string | null; checked_for: string | null; checked_on?: string | null; emi_total?: string } | null
   rate_table?: { label: string; min: number; max: number | null; rate_percent: string | null; note?: string }[]
   foir_limit_percent?: number
+  income_check?: IncomeCheck | null
   // any_of: each group needs one of its options; optional: accepted, never required (both absent on enquiries saved before rule set v10)
   documents: { required: DocItem[]; any_of?: DocGroup[]; optional?: DocItem[]; waived: DocItem[]; available: DocItem[]; missing: DocItem[] }
   inputs: {
-    declared_net_income: string
+    declared_net_income: string | null
     declared_credit_history: string
     other_lender_emi: string
     requested_amount: string
@@ -50,6 +58,7 @@ export type Enquiry = {
   indicative: Indicative
   documents: Indicative['documents']
   converted_application_id: string | null
+  income_documents: { id: string; doc_type: string; original_name: string; uploaded_at: string; reading: IncomeReading | null; carried: boolean }[]
   created_at: string
   updated_at: string
 }

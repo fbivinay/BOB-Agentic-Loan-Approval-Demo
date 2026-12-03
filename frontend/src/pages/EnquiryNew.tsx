@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Loader2, Search, UserPlus, X } from 'lucide-react'
+import { FileText, Gauge, Loader2, Search, UserPlus, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -12,15 +12,19 @@ import { Need } from '@/components/ProtectedRoute'
 import { api, ApiError } from '@/lib/api'
 import { checkApplicant, checkLoan, type ApplicantInput } from '@/lib/enquiryForm'
 import { EMPLOYMENT } from '@/lib/documents'
-import { dateIN } from '@/lib/format'
-import type { CustomerHit, Enquiry } from '@/lib/types'
-import { emptyLoan, LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
+import type { CustomerHit, Enquiry, Indicative } from '@/lib/types'
+import { CreditScore } from '@/pages/enquiry/CreditScore'
+import { INCOME_TYPES, IncomePicker, type IncomeType } from '@/pages/enquiry/IncomeProof'
+import { checkUpload } from '@/lib/upload'
+import { DocumentFields, emptyLoan, LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
 
 const todayIST = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
 const blankPerson: ApplicantInput & { gender: string; residency_status: string } = {
-  full_name: '', date_of_birth: '', mobile: '', email: '', pan: '', employment_type: 'SALARIED_PRIVATE', declared_net_income: '', gender: '', residency_status: 'RESIDENT',
+  full_name: '', date_of_birth: '', mobile: '', email: '', pan: '', employment_type: 'SALARIED_PRIVATE', gender: '', residency_status: 'RESIDENT',
 }
-const masked = (m: string) => `•••••• ${m.slice(-4)}`
+
+type CreditCheck = { credit: NonNullable<Indicative['credit']>; rate_table: NonNullable<Indicative['rate_table']>; foir_limit_percent: number }
+const PAN = /^(SYNP\d{7}[A-Z]|[A-Z]{5}\d{4}[A-Z])$/
 
 export function EnquiryNew() {
   return (
@@ -42,43 +46,96 @@ function NewEnquiry() {
   const [loan, setLoan] = useState<Loan>(emptyLoan)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [check, setCheck] = useState<CreditCheck | null>(null)
+  // income proof chosen in section 4: uploaded and read by the AI right after the draft is saved
+  const [proofs, setProofs] = useState<{ type: IncomeType; file: File }[]>([])
+  const [progress, setProgress] = useState<string | null>(null)
+  const REQ: Record<IncomeType, string> = { ITR: 'ITR_2Y', SALARY_SLIP: 'SALARY_SLIPS_3M', BANK_STATEMENT: 'BANK_STATEMENT_6M' }
+  const pick = (type: IncomeType, file: File) => {
+    const why = checkUpload(file, REQ[type])
+    if (why) return setProblem(why)
+    setProblem(null)
+    setProofs((p) => [...p, { type, file }])
+  }
+  const [checking, setChecking] = useState(false)
+  const [checkError, setCheckError] = useState<string | null>(null)
+  // another person (or another PAN or date of birth) needs its own check
+  useEffect(() => { setCheck(null); setCheckError(null) }, [mode, customer?.customer_id, person.pan, person.date_of_birth])
 
-  async function search(e: FormEvent) {
-    e.preventDefault()
-    setSearching(true)
-    setSearchError(null)
+  async function checkCibil() {
+    let body: Record<string, string>
+    if (mode === 'existing') {
+      if (!customer) return setCheckError('Find and pick the customer first (section 1).')
+      body = { customer_id: customer.customer_id }
+    } else {
+      if (!PAN.test(person.pan)) return setCheckError('Enter the PAN first (section 1).')
+      if (!person.date_of_birth || person.date_of_birth >= todayIST()) return setCheckError('Enter the date of birth first (section 1).')
+      body = { pan: person.pan, date_of_birth: person.date_of_birth }
+    }
+    setChecking(true)
+    setCheckError(null)
     try {
-      setHits((await api<{ results: CustomerHit[] }>(`/customers/search?q=${encodeURIComponent(q.trim())}`)).results)
+      setCheck(await api<CreditCheck>('/enquiries/credit-check', { body }))
     } catch (err) {
-      setHits(null)
-      setSearchError(err instanceof ApiError ? err.message : 'Search failed.')
+      setCheckError(err instanceof ApiError ? err.message : 'The CIBIL score could not be checked.')
     } finally {
-      setSearching(false)
+      setChecking(false)
     }
   }
 
+  // the server's customer list, loaded now if it is not already, so the first suggestion does not wait for it
+  useEffect(() => { void api('/customers/suggest?q=00', { quiet: true }).catch(() => {}) }, [])
+
+  // Suggestions while typing, by customer ID only: from two characters on, every ID that begins with them (28 gives 0028, 0280 to 0289)
+  useEffect(() => {
+    const term = q.trim()
+    if (term.length < 2) { setHits(null); setSearchError(null); return }
+    const ctl = new AbortController()
+    const id = window.setTimeout(async () => {
+      setSearching(true)
+      try {
+        setHits((await api<{ results: CustomerHit[] }>(`/customers/suggest?q=${encodeURIComponent(term)}`, { signal: ctl.signal, quiet: true })).results)
+        setSearchError(null)
+      } catch (err) {
+        if (ctl.signal.aborted) return
+        setHits(null)
+        setSearchError(err instanceof ApiError ? err.message : 'Search failed.')
+      } finally {
+        if (!ctl.signal.aborted) setSearching(false)
+      }
+    }, 150)
+    return () => { window.clearTimeout(id); ctl.abort() }
+  }, [q])
+
   async function submit() {
-    const p = (mode === 'new' && checkApplicant(person, todayIST())) || checkLoan(loan) || (mode === 'existing' && !customer && 'Find and pick the customer first.') || null
+    const p = (mode === 'new' && checkApplicant(person, todayIST())) || (mode === 'existing' && !customer && 'Find and pick the customer first.') || checkLoan(loan)
+      || (!check && 'Check the CIBIL score first (section 3).') || null
     setProblem(p)
     if (p) return
-    const body: Record<string, unknown> = {
-      declared_credit_history: loan.history, other_lender_emi: loan.otherEmi || '0', requested_amount: loan.amount,
-      requested_tenure_months: Number(loan.tenure), documents_available: loan.docs,
-    }
+    const body: Record<string, unknown> = { requested_amount: loan.amount, requested_tenure_months: Number(loan.tenure), documents_available: loan.docs }
     if (mode === 'existing') {
       body.customer_id = customer!.customer_id
       body.income_credited_here = loan.incomeHere
-      if (loan.income) body.declared_net_income = loan.income
+      if (loan.incomeHere && Number(loan.declared) > 0) body.declared_net_income = loan.declared
     } else {
       body.applicant = {
         full_name: person.full_name.trim(), date_of_birth: person.date_of_birth, mobile: person.mobile, email: person.email || null, pan: person.pan,
-        gender: person.gender || null, residency_status: person.residency_status, employment_type: person.employment_type, declared_net_income: person.declared_net_income,
+        gender: person.gender || null, residency_status: person.residency_status, employment_type: person.employment_type,
       }
     }
     setBusy(true)
     try {
       const e = await api<Enquiry>('/enquiries', { body })
       toast.success(`Enquiry ${e.reference} saved as a draft`)
+      for (const [n, p] of proofs.entries()) {  // one at a time: each is read by the AI before the next
+        setProgress(`Reading income proof ${n + 1} of ${proofs.length} with AI…`)
+        try {
+          await api(`/enquiries/${e.id}/documents?doc_type=${p.type}&file_name=${encodeURIComponent(p.file.name)}`, { method: 'PUT', file: p.file })
+        } catch (err) {
+          toast.error(`${p.file.name}: ${err instanceof ApiError ? err.message : 'upload failed'}`)
+        }
+      }
+      setProgress(null)
       navigate(`/enquiries/${e.id}`)
     } catch (err) {
       setProblem(err instanceof ApiError ? err.message : 'Saving failed.')
@@ -105,9 +162,6 @@ function NewEnquiry() {
             <div className="flex items-center justify-between rounded-lg border border-border bg-surface px-4 py-3">
               <div>
                 <p className="font-medium">{customer.full_name} <span className="font-mono text-xs text-muted-foreground">{customer.customer_id}</span></p>
-                <p className="text-xs text-muted-foreground">
-                  {masked(customer.mobile)} · {customer.city} · {customer.home_branch_name} · customer since {dateIN(customer.customer_since)} · {EMPLOYMENT[customer.employment_type] ?? customer.employment_type}
-                </p>
               </div>
               <div className="flex items-center gap-2">
                 <StatusPill status={customer.kyc_status} />
@@ -116,22 +170,22 @@ function NewEnquiry() {
             </div>
           ) : (
             <>
-              <form className="flex gap-2" onSubmit={search}>
-                <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Customer ID (BOB-C0001), mobile, PAN, account (ACC-000001) or name" />
-                <Button type="submit" disabled={q.trim().length < 3 || searching}>{searching ? <Loader2 className="animate-spin" /> : <Search />} Search</Button>
-              </form>
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input value={q} onChange={(e) => setQ(e.target.value)} className="pl-9" placeholder="Customer ID, e.g. 284 or BOB-C0284" autoFocus
+                  onKeyDown={(e) => { if (e.key === 'Enter' && hits?.length) { e.preventDefault(); setCustomer(hits[0]) } }} />
+                {searching && <Loader2 className="absolute right-3 top-1/2 size-4 -translate-y-1/2 animate-spin text-muted-foreground" />}
+              </div>
               {searchError && <Banner tone="problem">{searchError}</Banner>}
-              {hits && hits.length === 0 && <p className="text-sm text-muted-foreground">No match. Register them as a new applicant.</p>}
+              {hits && hits.length === 0 && !searching && <p className="text-sm text-muted-foreground">No customer ID starts with that. Not a customer? Register them as a new applicant.</p>}
               {hits && hits.length > 0 && (
-                <ul className="divide-y divide-line rounded-lg border border-border bg-surface">
+                <ul className="max-h-80 divide-y divide-line overflow-auto rounded-lg border border-border bg-surface">
                   {hits.map((h) => (
                     <li key={h.customer_id}>
-                      <button type="button" onClick={() => setCustomer(h)} className="flex w-full items-center justify-between px-4 py-2.5 text-left hover:bg-brand-tint">
-                        <span>
-                          <span className="font-medium">{h.full_name}</span> <span className="font-mono text-xs text-muted-foreground">{h.customer_id}</span>
-                          <span className="block text-xs text-muted-foreground">{masked(h.mobile)} · {h.city} · {h.home_branch_name}</span>
-                        </span>
-                        <StatusPill status={h.kyc_status} />
+                      <button type="button" onClick={() => setCustomer(h)} className="flex w-full items-center gap-2 px-4 py-2 text-left text-sm hover:bg-brand-tint">
+                        <span className="font-mono">{h.customer_id}</span>
+                        <span className="text-muted-foreground">-</span>
+                        <span className="font-medium">{h.full_name}</span>
                       </button>
                     </li>
                   ))}
@@ -163,9 +217,6 @@ function NewEnquiry() {
                 {Object.entries(EMPLOYMENT).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </Field>
-            <Field label="Declared monthly net income (₹)" htmlFor="ntb_income">
-              <Input id="ntb_income" inputMode="numeric" value={person.declared_net_income} onChange={setP('declared_net_income')} />
-            </Field>
             <div className="col-span-3"><Pill>New to bank</Pill></div>
           </div>
         )}
@@ -173,14 +224,48 @@ function NewEnquiry() {
 
       <section className="card space-y-4">
         <h2 className="section-head">2. What they are asking for</h2>
-        <LoanFields value={loan} onChange={setLoan} incomeLabel={mode === 'existing' ? 'Declared monthly net income (₹, optional)' : undefined}
-          existingCustomer={mode === 'existing'} disabled={busy} />
+        <LoanFields value={loan} onChange={setLoan} disabled={busy} />
+      </section>
+
+      <section className="card space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="section-head">3. CIBIL score check</h2>
+          {!check && (
+            <Button onClick={checkCibil} disabled={checking || busy}>{checking ? <Loader2 className="animate-spin" /> : <Gauge />} Check CIBIL score</Button>
+          )}
+        </div>
+        {checkError && <Banner tone="problem">{checkError}</Banner>}
+        {check ? (
+          <CreditScore bare credit={check.credit} rateTable={check.rate_table} emis={check.credit.emi_total} onRefresh={checkCibil} refreshing={checking} />
+        ) : !checkError && (
+          <p className="text-sm text-muted-foreground">
+            {mode === 'existing' ? 'Pick the customer, then check their CIBIL score.' : 'Enter the PAN and date of birth, then check the CIBIL score.'}
+          </p>
+        )}
+      </section>
+
+      <section className="card space-y-4">
+        <h2 className="section-head">4. Income proof</h2>
+        <p className="text-sm text-muted-foreground">Income tax returns for the last 2 years, or salary slips and the bank statement of the salary account. The AI reads each one when you save.</p>
+        <DocumentFields value={loan} onChange={setLoan} existingCustomer={mode === 'existing'} customerId={customer?.customer_id} disabled={busy} />
+        {proofs.length > 0 && (
+          <ul className="divide-y divide-line rounded-lg border border-border">
+            {proofs.map((p, i) => (
+              <li key={`${p.file.name}-${i}`} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+                <span className="flex items-center gap-2"><FileText className="size-4 text-brand" />
+                  {INCOME_TYPES.find((t) => t.code === p.type)!.label} <span className="text-muted-foreground">· {p.file.name}</span></span>
+                <Button variant="ghost" size="icon-sm" aria-label="Remove" disabled={busy} onClick={() => setProofs(proofs.filter((_, j) => j !== i))}><X /></Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <IncomePicker onPick={pick} busy={busy} />
       </section>
 
       {problem && <Banner tone="problem">{problem}</Banner>}
       <div className="flex justify-end gap-2">
         <Button variant="outline" onClick={() => navigate('/enquiries')} disabled={busy}>Cancel</Button>
-        <Button onClick={submit} disabled={busy}>{busy && <Loader2 className="animate-spin" />} Save draft and check</Button>
+        <Button onClick={submit} disabled={busy}>{busy && <Loader2 className="animate-spin" />} {progress ?? 'Save draft and check'}</Button>
       </div>
     </div>
   )

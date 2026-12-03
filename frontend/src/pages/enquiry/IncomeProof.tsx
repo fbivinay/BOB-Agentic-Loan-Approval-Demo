@@ -1,0 +1,89 @@
+import { useRef, useState } from 'react'
+import { AlertTriangle, CheckCircle2, FileText, Loader2, Upload } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { selectClass } from '@/components/Field'
+import { inr } from '@/lib/format'
+import type { IncomeCheck, IncomeReading } from '@/lib/types'
+import { Pill } from '@/components/StatusPill'
+
+export const INCOME_TYPES = [
+  { code: 'ITR', label: 'Income tax return' },
+  { code: 'SALARY_SLIP', label: 'Salary slip' },
+  { code: 'BANK_STATEMENT', label: 'Bank statement' },
+] as const
+export type IncomeType = (typeof INCOME_TYPES)[number]['code']
+
+/** What the AI read from one income document: just the main information. */
+export function ReadingRow({ name, reading }: { name: string; reading: IncomeReading | null }) {
+  if (!reading || reading.not_read) {
+    return (
+      <li className="flex items-start gap-2 py-2.5 text-sm">
+        <AlertTriangle className="mt-0.5 size-4 shrink-0 text-watch" />
+        <span>{name}<span className="block text-xs text-muted-foreground">Could not be read now{reading?.not_read ? `: ${reading.not_read}` : ''}. It is read again in the application.</span></span>
+      </li>
+    )
+  }
+  return (
+    <li className="flex items-start gap-2 py-2.5 text-sm">
+      <FileText className="mt-0.5 size-4 shrink-0 text-brand" />
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-baseline justify-between gap-x-3">
+          <span className="font-medium">{reading.kind}{reading.period && <span className="font-normal text-muted-foreground"> · {reading.period}</span>}</span>
+          {reading.monthly_income && <span className="tabular-nums font-semibold">{inr(reading.monthly_income)} a month</span>}
+        </span>
+        <span className="block text-xs text-muted-foreground">
+          {reading.name ?? 'No name found'}
+          {reading.name_matches === true && <CheckCircle2 className="ml-1 inline size-3 text-good" />}
+          {reading.name_matches === false && <span className="text-problem"> · name differs from the customer's</span>}
+          {reading.issuer && ` · ${reading.issuer}`}
+          {reading.monthly_income && ` · ${reading.basis}`}
+          {reading.emi_per_month && ` · EMIs paid ${inr(reading.emi_per_month)} a month`}
+        </span>
+        <span className="block text-xs text-muted-foreground">{reading.read_how} · {name}</span>
+      </span>
+    </li>
+  )
+}
+
+/** Choose the kind of income document and the file. */
+export function IncomePicker({ onPick, busy }: { onPick: (type: IncomeType, file: File) => void; busy?: boolean }) {
+  const [type, setType] = useState<IncomeType>('SALARY_SLIP')
+  const input = useRef<HTMLInputElement>(null)
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <select className={`${selectClass} w-56`} value={type} onChange={(e) => setType(e.target.value as IncomeType)} disabled={busy} aria-label="Kind of income proof">
+        {INCOME_TYPES.map((t) => <option key={t.code} value={t.code}>{t.label}</option>)}
+      </select>
+      <input ref={input} type="file" accept=".pdf,.png,.jpg,.jpeg" className="hidden"
+        onChange={(e) => { const f = e.target.files?.[0]; if (f) onPick(type, f); e.target.value = '' }} />
+      <Button variant="outline" onClick={() => input.current?.click()} disabled={busy}>
+        {busy ? <Loader2 className="animate-spin" /> : <Upload />} Upload
+      </Button>
+    </div>
+  )
+}
+
+const monthIN = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
+
+const VERDICT = { MATCHES: ['good', 'Matches the statement'], DIFFERS: ['problem', 'Differs from the statement'], NO_INCOME: ['watch', 'No salary paid here'],
+  NO_STATEMENT: ['watch', 'No statement'], NOT_DECLARED: ['neutral', 'Statement'] } as const
+
+/** The declared income against the last 6 months of this bank's statement, with each month's income credits. */
+export function IncomeCheckResult({ check }: { check: IncomeCheck }) {
+  const [tone, label] = VERDICT[check.verdict]
+  return (
+    <div className="space-y-2 rounded-lg border border-border px-3 py-2.5">
+      <p className="flex flex-wrap items-center gap-2 text-sm"><Pill tone={tone}>{label}</Pill><span className="text-ink-2">{check.text}</span></p>
+      {check.by_month.length > 0 && (
+        <div className="grid grid-cols-6 gap-1 text-center text-xs">
+          {check.by_month.map((m) => (
+            <span key={m.month} className="rounded bg-muted px-1 py-1">
+              <span className="block text-muted-foreground">{monthIN(m.month)}</span>
+              <span className="tabular-nums">{Number(m.income) ? inr(m.income) : '—'}</span>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

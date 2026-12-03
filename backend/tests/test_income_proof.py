@@ -1,0 +1,37 @@
+"""Income proof at the enquiry: the main information from each kind of document, and which income the enquiry uses."""
+
+from decimal import Decimal as D
+
+from app import income_proof as ip
+
+
+def test_a_salary_slip_gives_the_net_pay_as_the_monthly_income():
+    s = ip.summarise("SALARY_SLIP", {"employee_name": "Deepa Amin", "employer": "Coastal Tech", "month": "2026-10", "gross": "72000", "deductions": "8000",
+                                     "net": "64000"}, "Deepa Amin")
+    assert (s["kind"], s["monthly_income"], s["period"], s["issuer"], s["name_matches"]) == ("Salary slip", "64000", "2026-10", "Coastal Tech", True)
+
+
+def test_an_itr_gives_a_twelfth_of_the_gross_total_income():
+    s = ip.summarise("ITR", {"name": "Harish Pai", "assessment_year": "2026-27", "gross_total_income": "1260000", "pan": "SYNP0000001A"}, "Harish  Pai")
+    assert s["monthly_income"] == "105000" and s["period"] == "Assessment year 2026-27" and s["name_matches"]
+
+
+def test_a_bank_statement_gives_income_credits_per_month_and_emis():
+    s = ip.summarise("BANK_STATEMENT", {"account_holder": "Varun Rai", "institution": "Canara Bank", "period": "2026-05..2026-10",
+                                        "income_credit_total": "330000", "emi_debit_total": "54000"}, "Varun Rai")
+    assert (s["monthly_income"], s["emi_per_month"], s["months"]) == ("55000", "9000", 6)
+
+
+def test_a_different_name_is_flagged_and_initials_are_fine():
+    assert ip.name_matches("Ravi Shetty", "Kavitha Gatty") is False
+    assert ip.name_matches("K. Gatty", "Kavitha Gatty") is True
+    assert ip.name_matches("Gatty Kavitha", "Kavitha Gatty") is True
+    assert ip.name_matches(None, "Kavitha Gatty") is None
+
+
+def test_the_enquiry_uses_the_itr_then_slips_then_the_statement():
+    docs = [{"doc_type": "BANK_STATEMENT", "reading": {"monthly_income": "50000"}},
+            {"doc_type": "SALARY_SLIP", "reading": {"monthly_income": "60000"}}, {"doc_type": "SALARY_SLIP", "reading": {"monthly_income": "62000"}}]
+    assert ip.document_income(docs) == (D("61000"), "Salary slip")
+    assert ip.document_income(docs + [{"doc_type": "ITR", "reading": {"monthly_income": "90000"}}]) == (D("90000"), "Income tax return")
+    assert ip.document_income([{"doc_type": "ITR", "reading": {"not_read": "budget"}}]) == (None, None)

@@ -37,7 +37,7 @@ def case_from_customer_360(row: dict, *, requested_amount, requested_tenure_mont
     return Case(
         bank_relationship=row["bank_relationship"], history_status=row["bureau_history_status"],
         date_of_birth=dob if isinstance(dob, date) else date.fromisoformat(str(dob)), as_of=as_of, employment_type=etype,
-        declared_net_income=D(str(row["declared_net_income"])), requested_amount=D(str(requested_amount)), requested_tenure_months=int(requested_tenure_months),
+        declared_net_income=D(str(row["declared_net_income"])) if row.get("declared_net_income") not in (None, "") else None, requested_amount=D(str(requested_amount)), requested_tenure_months=int(requested_tenure_months),
         existing_monthly_obligations=_num(row.get("total_monthly_obligations")) or D(0), current_job_tenure_months=_num(row.get("current_job_tenure_months"), int),
         income_evidence_monthly=evidence, income_evidence_months=months, bureau_score=_num(row.get("bureau_score"), int),
         tradeline_count=_num(row.get("tradeline_count"), int) or 0, max_dpd_12m=_num(row.get("max_dpd_12m"), int),

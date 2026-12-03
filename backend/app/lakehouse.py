@@ -7,6 +7,8 @@ bytes-billed cap. The enquiry stage reads INTERNAL bank data only: no bureau or 
 
 import json
 import re
+import threading
+import time
 from functools import lru_cache
 
 from app.config import settings
@@ -95,10 +97,40 @@ def _run(sql: str, params: dict) -> list[dict]:
     return [dict(r.items()) for r in _client().query(sql, job_config=cfg).result()]
 
 
+def id_matches(rows: list[dict], q: str, limit: int = 20) -> list[dict]:
+    """Customers whose ID begins with what was typed, by customer ID only: "28" gives BOB-C0028 and BOB-C0280 to BOB-C0289 (the number
+    without its leading zeros), "028" gives BOB-C0280 to BOB-C0289 (typed with them), and "BOB-C0284" or "c284" work as well."""
+    s = re.sub(r"^C", "", re.sub(r"^BOB-?", "", q.strip().upper().replace(" ", "")))
+    if not s.isdigit():
+        return []
+    number = lambda cid: cid.rsplit("C", 1)[-1]  # noqa: E731  "BOB-C0284" -> "0284"
+    hit = (lambda n: n.startswith(s)) if s.startswith("0") else (lambda n: n.lstrip("0").startswith(s))
+    found = [r for r in rows if r.get("customer_id") and number(r["customer_id"]).isdigit() and hit(number(r["customer_id"]))]
+    return sorted(found, key=lambda r: int(number(r["customer_id"])))[:limit]
+
+
+INDEX_SECONDS = 600  # suggestions read a list of existing customers kept this long, not the warehouse on every key press
+_index: dict = {}
+_index_lock = threading.Lock()
+
+
 class Lakehouse:
     def search(self, q: str) -> list[dict]:
         sql, params = search_sql(q, settings.gcp_project)
         return _run(sql, params)
+
+    def customer_index(self) -> list[dict]:
+        """Every existing customer's search columns, read once and kept for ten minutes."""
+        with _index_lock:
+            if _index and time.monotonic() - _index["at"] < INDEX_SECONDS:
+                return _index["rows"]
+            rows = _run(f"SELECT {', '.join(SEARCH_COLUMNS)} FROM `{settings.gcp_project}.lh_gold.customer_360` WHERE bank_relationship = 'ETB' "
+                        "ORDER BY customer_id", {})
+            _index.update(at=time.monotonic(), rows=rows)
+            return rows
+
+    def suggest(self, q: str, limit: int = 20) -> list[dict]:
+        return id_matches(self.customer_index(), q, limit)
 
     def customer(self, customer_id: str) -> dict | None:
         cols = ", ".join(INTERNAL_COLUMNS)

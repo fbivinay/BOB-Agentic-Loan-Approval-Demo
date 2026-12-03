@@ -17,12 +17,13 @@ import { EMPLOYMENT } from '@/lib/documents'
 import { dateTimeIN } from '@/lib/format'
 import type { Enquiry } from '@/lib/types'
 import { Indicative } from '@/pages/enquiry/Indicative'
-import { LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
+import { DocumentFields, LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
+import { IncomeCheckResult, IncomePicker, ReadingRow, type IncomeType } from '@/pages/enquiry/IncomeProof'
 
 const loanOf = (e: Enquiry): Loan => {
   const i = e.indicative.inputs
-  return { amount: String(Number(i.requested_amount)), tenure: String(i.requested_tenure_months), otherEmi: String(Number(i.other_lender_emi)),
-    history: i.declared_credit_history, income: String(Number(i.declared_net_income)), docs: i.documents_available, incomeHere: Boolean(i.income_credited_here) }
+  return { amount: String(Number(i.requested_amount)), tenure: String(i.requested_tenure_months), docs: i.documents_available, incomeHere: Boolean(i.income_credited_here),
+    declared: i.income_credited_here && i.declared_net_income ? String(Number(i.declared_net_income)) : '' }
 }
 
 export function EnquiryDetail() {
@@ -42,6 +43,7 @@ function Detail() {
   const [loan, setLoan] = useState<Loan | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [rechecking, setRechecking] = useState(false)
+  const [uploading, setUploading] = useState(false)
   useEffect(() => { if (e) setLoan(loanOf(e)) }, [e])
 
   if (error) return <Banner tone="problem">{error.message}</Banner>
@@ -56,11 +58,9 @@ function Detail() {
     const body: Record<string, unknown> = { expected_version: e!.version }
     if (loan!.amount !== before.amount) body.requested_amount = loan!.amount
     if (loan!.tenure !== before.tenure) body.requested_tenure_months = Number(loan!.tenure)
-    if (loan!.otherEmi !== before.otherEmi) body.other_lender_emi = loan!.otherEmi || '0'
-    if (loan!.history !== before.history) body.declared_credit_history = loan!.history
-    if (loan!.income !== before.income && loan!.income) body.declared_net_income = loan!.income
     if ([...loan!.docs].sort().join() !== [...before.docs].sort().join()) body.documents_available = loan!.docs
     if (loan!.incomeHere !== before.incomeHere) body.income_credited_here = loan!.incomeHere
+    if (loan!.incomeHere && loan!.declared !== before.declared && Number(loan!.declared) > 0) body.declared_net_income = loan!.declared
     if (Object.keys(body).length === 1) return setProblem('Nothing has changed.')
     await run(() => api(`/enquiries/${e!.id}`, { method: 'PATCH', body }), { ok: 'Indicative figures updated', onDone: reload })
   }
@@ -118,11 +118,28 @@ function Detail() {
         setRechecking(false)
       } : undefined} />
 
+      <section className="card space-y-3">
+        <h2 className="section-head">Income proof</h2>
+        {e.indicative.income_check && <IncomeCheckResult check={e.indicative.income_check} />}
+        {e.income_documents.length > 0
+          ? <ul className="divide-y divide-line">{e.income_documents.map((d) => <ReadingRow key={d.id} name={d.original_name} reading={d.reading} />)}</ul>
+          : <p className="text-sm text-muted-foreground">No income proof uploaded yet.</p>}
+        {editable && (
+          <IncomePicker busy={uploading} onPick={async (type: IncomeType, file: File) => {
+            setUploading(true)
+            await run(() => api(`/enquiries/${e.id}/documents?doc_type=${type}&file_name=${encodeURIComponent(file.name)}`, { method: 'PUT', file }),
+              { ok: 'Income proof read', onDone: reload })
+            setUploading(false)
+          }} />
+        )}
+      </section>
+
       {editable && (
         <section className="card space-y-4">
           <h2 className="section-head">Change the request</h2>
-          <LoanFields value={loan} onChange={setLoan} incomeLabel={e.applicant.relationship === 'ETB' ? 'Declared monthly net income (₹)' : undefined}
-            existingCustomer={e.applicant.relationship === 'ETB'} />
+          <LoanFields value={loan} onChange={setLoan} />
+          <DocumentFields value={loan} onChange={setLoan} existingCustomer={e.applicant.relationship === 'ETB'} customerId={e.applicant.customer_id}
+            initialCheck={e.indicative.income_check} />
           {problem && <Banner tone="problem">{problem}</Banner>}
           <div className="flex justify-end">
             <Button variant="outline" onClick={recalculate}><Calculator /> Recalculate</Button>

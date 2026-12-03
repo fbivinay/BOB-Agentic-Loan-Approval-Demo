@@ -11,16 +11,19 @@ export function Indicative({ est, onRefreshCredit, refreshingCredit }: { est: Es
   const has = (code: string) => est.documents.available.some((a) => a.code === code)
   const [lo, hi] = est.rate_range_percent
   const oneRate = lo === hi
+  const sized = est.indicative_max_amount != null  // an income is known: the bank's salary record, or a declaration on older enquiries
   return (
     <section className="space-y-4">
-      <FiguresPanel cols={4}>
-        <Figure label="Looks possible for this request" value={inr(req.amount)} note={req.tenure_months ? `over ${months(req.tenure_months)}` : 'no tenure fits'} />
-        <Figure label="Indicative EMI" value={!req.emi_range ? '—' : req.emi_range[0] === req.emi_range[1] ? inr(req.emi_range[0])
-          : `${inr(req.emi_range[0])} – ${inr(req.emi_range[1])}`} />
-        {/* one rate once the credit score is known; a range when it could not be checked */}
+      {/* without income (it comes from the ITR, salary slips or bank statement) only the rate and the EMI for the request are shown;
+          the amount is sized at assessment. With the bank's own salary record (salary credited here), the limits too. */}
+      <FiguresPanel cols={sized ? 4 : 2}>
+        {sized && <Figure label="Looks possible for this request" value={inr(req.amount)} note={req.tenure_months ? `over ${months(req.tenure_months)}` : 'no tenure fits'} />}
         <Figure label={oneRate ? 'Rate' : 'Rate range'} value={oneRate ? `${lo}%` : `${lo}% – ${hi}%`} />
-        <Figure label="Highest indicative amount" value={inr(est.indicative_max_amount)}
-          note={est.max_tenure_months ? `longest tenure ${months(est.max_tenure_months)}` : undefined} />
+        <Figure label="EMI" value={!req.emi_range ? '—' : req.emi_range[0] === req.emi_range[1] ? inr(req.emi_range[0])
+          : `${inr(req.emi_range[0])} – ${inr(req.emi_range[1])}`}
+          note={req.tenure_months ? `for ${inr(req.amount)} over ${months(req.tenure_months)}` : undefined} />
+        {sized && <Figure label="Highest indicative amount" value={inr(est.indicative_max_amount)}
+          note={est.max_tenure_months ? `longest tenure ${months(est.max_tenure_months)}` : undefined} />}
       </FiguresPanel>
       {est.notes.length > 0 && (
         <ul className="list-disc space-y-1 pl-5 text-xs text-ink-2">
@@ -29,7 +32,8 @@ export function Indicative({ est, onRefreshCredit, refreshingCredit }: { est: Es
       )}
       {/* enquiries saved before the credit check (no `credit` at all) show no score box; a new-to-bank one without a PAN says why */}
       <div className={cn('grid gap-4', est.credit !== undefined && 'grid-cols-2')}>
-        {est.credit !== undefined && <CreditScore est={est} onRefresh={onRefreshCredit} refreshing={refreshingCredit} />}
+        {est.credit !== undefined && <CreditScore credit={est.credit} rateTable={est.rate_table} checkedOn={est.as_of} emis={est.existing_emis}
+          onRefresh={onRefreshCredit} refreshing={refreshingCredit} />}
         <div className="card space-y-2">
           <p className="text-sm font-medium">Documents</p>
           <ul className="space-y-1.5 text-xs">

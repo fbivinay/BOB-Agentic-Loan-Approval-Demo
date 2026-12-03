@@ -1,7 +1,7 @@
 import { Loader2, RefreshCw } from 'lucide-react'
 import cibilLogo from '@/assets/cibil-logo.webp'
 import { Button } from '@/components/ui/button'
-import { dateIN } from '@/lib/format'
+import { dateIN, inr } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { Indicative } from '@/lib/types'
 
@@ -45,23 +45,34 @@ function Dial({ score }: { score: number | null }) {
   )
 }
 
-/** The credit score on a 0 to 900 dial, and beside it what each score band pays. -1: checked, and the customer has no score. */
-export function CreditScore({ est, onRefresh, refreshing }: { est: Indicative; onRefresh?: () => void; refreshing?: boolean }) {
-  const credit = est.credit ?? null
+type Credit = NonNullable<Indicative['credit']>
+type RateRow = NonNullable<Indicative['rate_table']>[number]
+
+/** The credit score on a 0 to 900 dial, and beside it what each score band pays, with the EMIs already paid from the report.
+ *  -1: checked, and the customer has no score. Used on a saved enquiry and on the new enquiry form (section 3) before saving. */
+export function CreditScore({ credit, rateTable, checkedOn, emis, onRefresh, refreshing, bare }: {
+  credit: Credit | null
+  rateTable: RateRow[] | undefined
+  checkedOn?: string // when the check carries no date of its own (enquiries checked before the date was kept)
+  emis?: string | null // EMIs already paid each month, from the report
+  onRefresh?: () => void
+  refreshing?: boolean
+  bare?: boolean // inside another card (the new enquiry form): no card of its own
+}) {
   const score = credit ? credit.score : null
-  const checked = credit?.checked_on ?? est.as_of  // enquiries checked before the date was kept were checked on the day they were worked out
-  const rows = est.rate_table ?? []
+  const checked = credit?.checked_on ?? checkedOn
+  const rows = rateTable ?? []
   const current = (r: (typeof rows)[number]) =>
     score !== null && (score === -1 ? r.min === -1 : r.min !== -1 && score >= r.min && (r.max === null || score <= r.max))
   return (
-    <div className="card space-y-3">
+    <div className={cn('space-y-3', !bare && 'card')}>
       <div className="flex items-start justify-between gap-3">
         <span>
           <span className="flex items-center gap-1.5 text-sm font-medium">
             <img src={cibilLogo} alt="CIBIL" className="h-5 w-auto" />
             <span className="text-muted-foreground">(demo)</span>
           </span>
-          {credit && <span className="block text-xs text-muted-foreground">Last checked {dateIN(checked)}</span>}
+          {credit && checked && <span className="block text-xs text-muted-foreground">Last checked {dateIN(checked)}</span>}
         </span>
         {onRefresh && (
           <Button size="sm" variant="outline" onClick={onRefresh} disabled={refreshing}>
@@ -76,6 +87,7 @@ export function CreditScore({ est, onRefresh, refreshing }: { est: Indicative; o
           <span className="text-xs text-muted-foreground">
             {score === null ? 'Could not be checked: the PAN does not match the credit records' : score === -1 ? 'No credit score' : `out of ${MAX}`}
           </span>
+          {credit && emis != null && <span className="mt-2 text-xs">EMIs already paid: <span className="font-medium tabular-nums">{inr(emis)}</span> a month</span>}
         </div>
         {rows.length > 0 && (
           <table className="w-full text-xs">

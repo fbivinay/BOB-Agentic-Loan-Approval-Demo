@@ -143,3 +143,17 @@ def test_no_credit_score_is_minus_one_and_must_fit_within_40_percent_of_income()
     # not checked (a new-to-bank person without a PAN): the declared history decides, as before
     unchecked = ind.estimate(RS, inp(credit=None))
     assert unchecked["credit"] is None and unchecked["rate_range_percent"] == ["10.50", "13.00"] and unchecked["foir_limit_percent"] == 50
+
+
+def test_without_a_declared_income_only_the_rate_and_the_emi_are_shown():
+    # no income asked at the enquiry and the salary not credited here: the amount is sized at assessment from the income documents
+    e = ind.estimate(RS, inp(declared_net_income=None, income_at_bob=False, credit={"score": 760, "history_status": "ESTABLISHED"}))
+    assert e["income_used"] is None and e["indicative_max_amount"] is None and e["indicative_by_tenure"] == {}
+    assert e["rate_range_percent"] == ["10.50", "10.50"] and e["indicative_for_request"]["amount"] == "400000"
+    assert e["indicative_for_request"]["emi_range"][0] == e["indicative_for_request"]["emi_range"][1]  # one EMI for the request
+    assert e["likely_eligible"] and any("worked out at assessment" in n for n in e["notes"])
+    # salary credited here: the bank's own record is the income, so the limits are worked out too
+    here = ind.estimate(RS, inp(declared_net_income=None, income_at_bob=True, credit={"score": 760, "history_status": "ESTABLISHED"}))
+    assert here["income_used"] == "60000" and here["indicative_max_amount"] is not None
+    # a low score still makes it ineligible without any income
+    assert not ind.estimate(RS, inp(declared_net_income=None, income_at_bob=False, credit={"score": 600, "history_status": "ESTABLISHED"}))["likely_eligible"]

@@ -37,7 +37,7 @@ class Case:
     date_of_birth: date
     as_of: date
     employment_type: str
-    declared_net_income: Decimal
+    declared_net_income: Decimal | None    # None: no income was declared (enquiries since December 2026); the documents tell it
     requested_amount: Decimal
     requested_tenure_months: int
     existing_monthly_obligations: Decimal = D(0)
@@ -179,7 +179,12 @@ def evaluate(rs: RuleSet, case: Case) -> Assessment:
 
     # ---- R04 income consistency
     declared, observed = case.declared_net_income, case.income_evidence_monthly
-    if observed is None or have_months < need_months:
+    if declared is None:  # nothing declared to compare with: the income is what the verified documents (or the bank's own records) show
+        add("R04", "Income consistency", SKIPPED, ["income.evidence_tolerance_percent"],
+            "Skipped: no income was declared; the income is taken from the verified income evidence." if observed is not None
+            else "Skipped: no income was declared and there is no income evidence yet.")
+        income_used = observed
+    elif observed is None or have_months < need_months:
         add("R04", "Income consistency", SKIPPED, ["income.evidence_tolerance_percent"], "Skipped: there is not enough income evidence to compare with the declared income.")
         income_used = declared
     else:
@@ -194,7 +199,9 @@ def evaluate(rs: RuleSet, case: Case) -> Assessment:
                 f"Observed income {observed:,.0f} is within {V('income.evidence_tolerance_percent')}% of declared {declared:,.0f}.", declared=declared, observed=observed)
 
     # ---- R05 minimum income
-    if income_used < V("income.min_net_monthly"):
+    if income_used is None:
+        add("R05", "Minimum income", REVIEW, ["income.min_net_monthly"], "No income evidence yet, so the minimum income cannot be checked. Needs review.")
+    elif income_used < V("income.min_net_monthly"):
         add("R05", "Minimum income", FAIL, ["income.min_net_monthly"], f"Verified net income {income_used:,.0f} is below the minimum of {V('income.min_net_monthly'):,}.", income_used=income_used)
     else:
         add("R05", "Minimum income", PASS, ["income.min_net_monthly"], f"Net income used {income_used:,.0f} meets the minimum of {V('income.min_net_monthly'):,}.", income_used=income_used)
@@ -245,9 +252,10 @@ def evaluate(rs: RuleSet, case: Case) -> Assessment:
     # without a credit score the loan must fit a lower limit (foir.max_percent_no_score, from rule set v11)
     foir_pct, foir_param = rs.foir_no_score(seg) if case.bureau_score is None else (V("foir.max_percent"), "foir.max_percent")
     foir_cap = D(foir_pct) / 100
-    emi_room = max(D(0), income_used * foir_cap - case.existing_monthly_obligations)
+    sizing_income = income_used if income_used is not None else D(0)  # without income nothing can be sized (R10 then refers, never declines)
+    emi_room = max(D(0), sizing_income * foir_cap - case.existing_monthly_obligations)
     step, lo_amt, hi_amt = V("loan.amount_step"), D(V("loan.min_amount")), D(V("loan.max_amount"))
-    ceiling = min(hi_amt, income_used * V("loan.max_income_multiple"))
+    ceiling = min(hi_amt, sizing_income * V("loan.max_income_multiple"))
 
     def eligible_for(tenure: int) -> Decimal:
         return _floor_step(min(ceiling, emi_room * finance.annuity_factor(rate_bp, tenure)), step)
@@ -257,12 +265,14 @@ def evaluate(rs: RuleSet, case: Case) -> Assessment:
     rec_tenure = min(max(case.requested_tenure_months, V("tenure.min_months")), max_tenure) if max_tenure else None
     rec_amount = _floor_step(min(case.requested_amount, by_tenure[rec_tenure]), step) if rec_tenure else D(0)
     rec_emi = finance.emi(rec_amount, rate_bp, rec_tenure) if rec_amount > 0 and rec_tenure else D(0)
-    foir_after = ((case.existing_monthly_obligations + rec_emi) * 100 / income_used).quantize(D("0.1")) if income_used > 0 else None
+    foir_after = ((case.existing_monthly_obligations + rec_emi) * 100 / income_used).quantize(D("0.1")) if income_used else None
 
     # ---- R10 repayment capacity (FOIR) and loan size
     limit_why = " for an applicant without a credit score" if case.bureau_score is None and foir_param != "foir.max_percent" else ""
     if not allowed:
         add("R10", "Repayment capacity (FOIR)", SKIPPED, [foir_param], "Skipped: no allowed tenure (see age at maturity).")
+    elif income_used is None:
+        add("R10", "Repayment capacity (FOIR)", REVIEW, [foir_param], "Not assessed: without income evidence the loan cannot be sized. Needs review.")
     elif best_eligible < lo_amt:
         add("R10", "Repayment capacity (FOIR)", FAIL, [foir_param, "loan.min_amount"],
             f"After existing obligations of {case.existing_monthly_obligations:,.0f}, the {foir_pct}% limit{limit_why} leaves room for at most {best_eligible:,.0f}, below the minimum loan of {lo_amt:,.0f}.",
@@ -319,7 +329,7 @@ def evaluate(rs: RuleSet, case: Case) -> Assessment:
     if not reasons:
         reasons = ["All checks passed on the evidence available."]
     figures = {
-        "income_used": income_used.quantize(D("0.01")), "existing_obligations": case.existing_monthly_obligations, "emi_room": emi_room.quantize(D("0.01")),
+        "income_used": income_used.quantize(D("0.01")) if income_used is not None else None, "existing_obligations": case.existing_monthly_obligations, "emi_room": emi_room.quantize(D("0.01")),
         "max_eligible_amount": best_eligible, "eligible_by_tenure": {str(t): a for t, a in by_tenure.items()}, "tenure_options": options,
         "max_tenure_months": max_tenure, "indicative_rate_bp": rate_bp, "rate_basis": band,
         "recommended_amount": rec_amount, "recommended_tenure_months": rec_tenure, "recommended_emi": rec_emi, "foir_after_percent": foir_after,
