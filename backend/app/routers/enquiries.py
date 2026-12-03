@@ -218,7 +218,9 @@ def load(conn, enquiry_id: UUID) -> dict:
                        "FROM enquiries e JOIN applicants a ON a.id = e.applicant_id WHERE e.id = %s", (enquiry_id,)).fetchone()
     if row is None:
         raise HTTPException(404, "Enquiry not found")
-    row["income_documents"] = conn.execute("SELECT * FROM enquiry_documents WHERE enquiry_id = %s ORDER BY uploaded_at", (enquiry_id,)).fetchall()
+    # one row per file: the same file uploaded again (e.g. to retry a reading) replaces the earlier one on screen and in the figures
+    row["income_documents"] = conn.execute("SELECT * FROM (SELECT DISTINCT ON (sha256) * FROM enquiry_documents WHERE enquiry_id = %s "
+                                           "ORDER BY sha256, uploaded_at DESC) d ORDER BY uploaded_at", (enquiry_id,)).fetchall()
     return row
 
 
@@ -577,24 +579,44 @@ def save_income_proof(conn, storage, deps, staff: Staff, enquiry_id: UUID, doc_t
     return view(load(conn, enquiry_id))
 
 
-def carry_income_proof(conn, storage, staff: Staff, enquiry_id: UUID, app_id: UUID) -> int:
-    """At conversion the enquiry's income proof becomes the application's documents (read and verified there as any upload is)."""
+def carry_income_proof(conn, storage, staff: Staff, enquiry_id: UUID, app_id: UUID) -> list[str]:
+    """At conversion the enquiry's documents become the application's (one copy of each file). Returns the new documents' ids."""
     from app.routers.applications import save_document
 
-    carried = 0
-    for d in conn.execute("SELECT * FROM enquiry_documents WHERE enquiry_id = %s AND carried_to_document_id IS NULL ORDER BY uploaded_at", (enquiry_id,)).fetchall():
+    carried, seen = [], set()
+    for d in conn.execute("SELECT * FROM enquiry_documents WHERE enquiry_id = %s AND carried_to_document_id IS NULL ORDER BY uploaded_at DESC", (enquiry_id,)).fetchall():
+        if d["sha256"] in seen:  # the same file uploaded twice: carried once
+            continue
+        seen.add(d["sha256"])
         ext = d["storage_path"].rsplit(".", 1)[-1]
         doc = save_document(conn, storage, staff, app_id, income_proof.REQUIREMENT[d["doc_type"]], d["doc_type"], d["original_name"], d["mime_type"], ext,
-                            storage.get(d["storage_path"]))
+                            None, stored={"path": d["storage_path"], "sha256": d["sha256"], "size": d["size_bytes"]})  # the same file, not copied
         with staff_tx(conn, staff.user_id, staff.role):
             conn.execute("UPDATE enquiry_documents SET carried_to_document_id = %s WHERE id = %s", (doc["id"], d["id"]))
-        carried += 1
+        carried.append(doc["id"])
     return carried
+
+
+def after_conversion(deps, lakehouse, staff: Staff, app_id, carried: list) -> None:
+    """The carried documents are read side by side, from the enquiry's AI reading (cached by file hash, so the AI is not asked again),
+    and verified by the AI where clean; then the applicant's email and address are filled from the records and the ID proof read."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.routers.applications import autofill_details, load as load_app
+
+    if carried:
+        with ThreadPoolExecutor(max_workers=min(6, len(carried))) as pool:  # each with its own connection
+            list(pool.map(lambda i: jobs.drain(deps, keys=[f"process:{i}:1"]), carried))
+    conn = deps.connect()
+    try:
+        autofill_details(conn, lakehouse, load_app(conn, app_id), staff)
+    finally:
+        conn.close()
 
 
 @router.post("/enquiries/{enquiry_id}/convert", status_code=201)
 def convert_enquiry(enquiry_id: UUID, body: Convert, background: BackgroundTasks, staff: Staff = Depends(require_permission("application.intake")),
-                    conn=Depends(get_conn), storage=Depends(get_storage), deps=Depends(jobs.get_job_deps)):
+                    conn=Depends(get_conn), storage=Depends(get_storage), deps=Depends(jobs.get_job_deps), lakehouse=Depends(get_lakehouse)):
     """The customer has chosen to apply formally. Creates the application (INTAKE) and its requested terms; nothing else starts."""
     with staff_tx(conn, staff.user_id, staff.role):
         row = conn.execute("SELECT * FROM enquiries WHERE id = %s FOR UPDATE", (enquiry_id,)).fetchone()
@@ -618,8 +640,9 @@ def convert_enquiry(enquiry_id: UUID, body: Convert, background: BackgroundTasks
         conn.execute("INSERT INTO application_terms (application_id, kind, amount, rate_bp, tenure_months, created_by) VALUES (%s, 'REQUESTED', %s, %s, %s, %s)",
                      (app["id"], row["requested_amount"], rate_bp, row["requested_tenure_months"], staff.user_id))
         conn.execute("UPDATE enquiries SET status = 'CONVERTED', converted_application_id = %s, version = version + 1, updated_at = now() WHERE id = %s", (app["id"], enquiry_id))
-    if carry_income_proof(conn, storage, staff, enquiry_id, app["id"]) and deps.kick:
-        background.add_task(jobs.drain, deps, 5)  # the carried files are read for the application at once
+    carried = carry_income_proof(conn, storage, staff, enquiry_id, app["id"])
+    if deps.kick:  # straight after the response: the application page shows them being read and fills in as they are verified
+        background.add_task(after_conversion, deps, lakehouse, staff, app["id"], carried)
     return {"application_id": str(app["id"]), "reference": app["reference"], "status": app["status"], "version": app["version"],
             "warnings": [] if ind.get("likely_eligible") else ["The indicative check suggested the customer may not be eligible; the formal assessment will decide."]}
 

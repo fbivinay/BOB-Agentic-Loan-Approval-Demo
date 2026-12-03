@@ -60,20 +60,23 @@ def enqueue(conn, kind: str, payload: dict, application_id, key: str) -> None:
                  (kind, json.dumps(payload), application_id, key))
 
 
-def claim(conn) -> dict | None:
+def claim(conn, key: str | None = None) -> dict | None:
+    if key is not None:  # this job only, if it is still waiting
+        return conn.execute("UPDATE jobs SET status = 'RUNNING', attempts = attempts + 1, locked_at = now(), updated_at = now() WHERE id = ("
+                            " SELECT id FROM jobs WHERE idempotency_key = %s AND status = 'QUEUED' FOR UPDATE SKIP LOCKED) RETURNING *", (key,)).fetchone()
     return conn.execute(
         "UPDATE jobs SET status = 'RUNNING', attempts = attempts + 1, locked_at = now(), updated_at = now() WHERE id = ("
         " SELECT id FROM jobs WHERE (status = 'QUEUED' AND run_after <= now()) OR (status = 'RUNNING' AND locked_at < now() - make_interval(mins => %s))"
         " ORDER BY run_after FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *", (STALE_MINUTES,)).fetchone()
 
 
-def drain(deps: Deps, limit: int = 10) -> list[dict]:
-    """Run up to `limit` ready jobs. Returns what happened to each."""
+def drain(deps: Deps, limit: int = 10, keys: list[str] | None = None) -> list[dict]:
+    """Run up to `limit` ready jobs, or just the jobs with these idempotency keys. Returns what happened to each."""
     results = []
     conn = deps.connect()
     try:
-        for _ in range(limit):
-            job = claim(conn)
+        for i in range(len(keys) if keys is not None else limit):
+            job = claim(conn, keys[i] if keys is not None else None)
             if job is None:
                 break
             try:
@@ -236,8 +239,10 @@ def _process(conn, doc: dict, job: dict, deps: Deps, step) -> None:
     step("check", fields=len(rows), flagged=flagged)
     # a field the document simply does not print is no problem; a value read but flagged, or a key field missing, is
     flagged = sum(1 for r in rows if r["check_note"] and r["value"] is not None)
-    missing = [r["field"].replace("_", " ") for r in rows if r["value"] is None and r["field"] in ESSENTIAL.get(doc["doc_type"], {r["field"]})]
+    missing = [r["field"].replace("_", " ") for r in rows if r["value"] is None and r["field"] in ESSENTIAL.get(doc["doc_type"], ())]
     problems = ([f"not found on the document: {', '.join(missing)}"] if missing else []) + _problems(conn, doc, rows, pages)
+    if doc["doc_type"] not in ESSENTIAL:
+        problems.append(f"a {doc['doc_type'].replace('_', ' ').lower()} is always checked by a person")
     if flagged or problems:
         _set_doc(conn, doc_id, "EXTRACTED", f"{len(rows)} fields read by AI; needs a person: "
                  + "; ".join(([f"{flagged} field(s) flagged for a closer look"] if flagged else []) + problems) + ".")
@@ -250,13 +255,13 @@ def _process(conn, doc: dict, job: dict, deps: Deps, step) -> None:
     step("auto_verified")
 
 
-# the fields that must be read before the AI verifies a document itself (any other field may simply not be printed); a kind not
-# listed needs every field
+# the fields that must be read before the AI verifies a document itself (any other field may simply not be printed). Only these kinds
+# are verified by the AI: each carries a name (and where printed a date of birth, PAN or income) that discrepancy.find compares with the
+# application. Business proof, pension orders and anything else are not bound to the applicant that way, so a person checks them.
 ESSENTIAL = {"PAN_CARD": {"name", "dob", "pan"}, "AADHAAR_MASKED": {"name", "dob", "aadhaar_masked"}, "PASSPORT": {"name", "dob", "passport_number"},
              "DRIVING_LICENCE": {"name", "dob", "licence_number"}, "VOTER_ID": {"name", "epic_number"},
              "SALARY_SLIP": {"employee_name", "employer", "month", "net"}, "ITR": {"name", "pan", "assessment_year", "gross_total_income"},
-             "BANK_STATEMENT": {"account_holder", "period", "income_credit_total"}, "BUSINESS_PROOF": {"business_name", "registration_number"},
-             "PENSION_ORDER": {"pensioner_name", "monthly_pension"}}
+             "BANK_STATEMENT": {"account_holder", "period", "income_credit_total"}}
 
 
 def _problems(conn, doc: dict, rows: list[dict], pages: list[str]) -> list[str]:

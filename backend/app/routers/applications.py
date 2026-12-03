@@ -163,6 +163,60 @@ def kyc_on_file(conn, row: dict) -> dict | None:
             "documents": [kyc.doc_view(d) for d in kyc.documents(conn, p["id"], current_only=True)]}
 
 
+STATES = ("Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh", "Goa", "Gujarat", "Haryana", "Himachal Pradesh", "Jharkhand", "Karnataka",
+          "Kerala", "Madhya Pradesh", "Maharashtra", "Manipur", "Meghalaya", "Mizoram", "Nagaland", "Odisha", "Punjab", "Rajasthan", "Sikkim", "Tamil Nadu",
+          "Telangana", "Tripura", "Uttar Pradesh", "Uttarakhand", "West Bengal", "Delhi", "Puducherry", "Chandigarh", "Jammu and Kashmir", "Ladakh")
+
+
+def parse_address(text: str | None) -> dict:
+    """An address as printed on an Aadhaar, passport or driving licence ("67, 1st Cross Road, Bengaluru, Karnataka 560005") split into
+    line, city, state and PIN code. Only what is clearly there: a part that cannot be told apart is left out."""
+    if not text:
+        return {}
+    pin = re.search(r"(?<!\d)([1-9]\d{5})(?!\d)", text)
+    rest = re.sub(r"(?<!\d)[1-9]\d{5}(?!\d)", "", text).strip(" ,-")
+    state = next((s for s in STATES if re.search(rf"\b{re.escape(s)}\s*$", rest, re.I)), None)
+    if state:
+        rest = re.sub(rf"\b{re.escape(state)}\s*$", "", rest, flags=re.I).strip(" ,-")
+    parts = [p.strip() for p in rest.split(",") if p.strip()]
+    city = parts.pop() if state and len(parts) >= 2 else None
+    line = ", ".join(parts) if city else None
+    out = {"address_line": line, "city": city, "state": state, "pincode": pin.group(1) if pin else None}
+    return {k: v for k, v in out.items() if v}
+
+
+def autofill_details(conn, lakehouse, row: dict, staff: Staff) -> list[str]:
+    """Fills the applicant's missing email and address, never changing one already there: first from the bank's and PAN records (as a
+    KYC pull would give them), then the address printed on the applicant's ID proof as the AI read it. Returns what was filled."""
+    missing = [k for k in ("email", "address_line", "city", "state", "pincode") if not row.get(k)]
+    if not missing or row["status"] != "INTAKE" or row.get("intake_completed_at"):
+        return []
+    found: dict = {}
+    try:
+        rec = lakehouse.credit_record(customer_id=row["customer_id"]) if row.get("customer_id") else lakehouse.credit_record(pan=row["pan"]) if row.get("pan") else None
+    except Exception:  # noqa: BLE001  the records are a convenience here; the ID proof and the officer remain
+        rec = None
+    for k in missing:
+        if rec and rec.get(k) and str(rec[k]).strip():
+            found[k] = str(rec[k]).strip()
+    if any(k not in found for k in missing if k != "email"):
+        for f in conn.execute("SELECT f.value FROM document_fields f JOIN documents d ON d.id = f.document_id WHERE d.application_id = %s AND f.field = 'address' "
+                              "AND f.value IS NOT NULL AND d.status IN ('EXTRACTED', 'VERIFIED') ORDER BY d.status = 'VERIFIED' DESC", (row["id"],)).fetchall():
+            for k, v in parse_address(f["value"]).items():
+                if k in missing:
+                    found.setdefault(k, v)
+    try:
+        found = ApplicantDetails(**found).model_dump(exclude_none=True)  # the same rules as an officer's entry
+    except Exception:  # noqa: BLE001  a value that fails them is left for the officer
+        return []
+    if not found:
+        return []
+    with staff_tx(conn, staff.user_id, staff.role):
+        sets = ", ".join(f"{k} = %s" for k in found)
+        conn.execute(f"UPDATE applicants SET {sets} WHERE id = %s", [*found.values(), row["applicant_id"]])  # noqa: S608
+    return sorted(found)
+
+
 def missing_details(row: dict) -> list[str]:
     """What must be on file before intake can be completed: identity for KYC, a current address, and an email for the sanction pack."""
     return [k for k in ("pan", "email", "address_line", "city", "state", "pincode") if not row.get(k)]
@@ -257,6 +311,8 @@ def complete_intake(app_id: UUID, body: CompleteIntake, staff: Staff = Depends(r
     require_intake_open(row)
     if row["version"] != body.expected_version:
         raise HTTPException(409, "The application changed since you opened it. Reload it and try again.")
+    if autofill_details(conn, lakehouse, row, staff):
+        row = load(conn, app_id)
     missing = missing_details(row)
     if missing:
         raise HTTPException(422, f"Complete the applicant's details first: {', '.join(missing)}")
@@ -330,28 +386,32 @@ async def upload_document(app_id: UUID, request: Request, background: Background
     return saved
 
 
-def save_document(conn, storage, staff: Staff, app_id: UUID, requirement: str, doc_type: str, name: str, mime: str, ext: str, data: bytes) -> dict:
+def save_document(conn, storage, staff: Staff, app_id: UUID, requirement: str, doc_type: str, name: str, mime: str, ext: str, data: bytes | None,
+                  stored: dict | None = None) -> dict:
+    """A new document. `stored` ({path, sha256, size}) is a file already in the bucket and already counted (an enquiry's document carried
+    into its application): it is referenced where it is, not downloaded and stored again."""
     row = load(conn, app_id)
     if row["status"] not in UPLOAD_STATUSES:
         raise HTTPException(409, f"Documents cannot be added while the application is {row['status']}")
     if row["documents_checklist"] and requirement != "SUPPORTING" and requirement not in checklist_codes(row["documents_checklist"]):
         raise HTTPException(422, f"{requirement} is not on this application's document checklist")
-    doc_id, sha = uuid4(), hashlib.sha256(data).hexdigest()
-    path = f"{app_id}/{doc_id}.{ext}"
+    doc_id = uuid4()
+    sha, size, path = (stored["sha256"], stored["size"], stored["path"]) if stored else (hashlib.sha256(data).hexdigest(), len(data), f"{app_id}/{doc_id}.{ext}")
     uploaded = False
     try:
         with staff_tx(conn, staff.user_id, staff.role):
             # counted only for a file that is really stored: in the same transaction as the insert, after every check, so a refused,
             # duplicate or failed upload uses up nothing. A per-account limit sits under the global one.
-            for service, cap in (("upload", settings.upload_daily_cap), (f"upload:staff:{staff.user_id}", settings.upload_daily_cap_per_staff)):
+            for service, cap in (() if stored else (("upload", settings.upload_daily_cap), (f"upload:staff:{staff.user_id}", settings.upload_daily_cap_per_staff))):
                 if not conn.execute("SELECT take_budget(%s, %s) AS ok", (service, cap)).fetchone()["ok"]:
                     raise HTTPException(429, f"The daily upload limit ({cap}{' for this account' if ':' in service else ''}) has been reached; "
                                              "try again tomorrow (IST)")
             conn.execute("INSERT INTO documents (id, application_id, requirement, doc_type, storage_path, original_name, mime_type, size_bytes, sha256, uploaded_by) "
-                         "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", (doc_id, app_id, requirement, doc_type, path, name, mime, len(data), sha, staff.user_id))
+                         "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", (doc_id, app_id, requirement, doc_type, path, name, mime, size, sha, staff.user_id))
             jobs.enqueue(conn, "process_document", {"document_id": str(doc_id)}, app_id, f"process:{doc_id}:1")
-            storage.put(path, data, mime)  # inside the transaction: if storage fails, no record is left pointing at nothing
-            uploaded = True
+            if not stored:
+                storage.put(path, data, mime)  # inside the transaction: if storage fails, no record is left pointing at nothing
+                uploaded = True
     except Exception:
         if uploaded:  # stored, but the record did not commit: remove the orphan
             storage.remove(path)

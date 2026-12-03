@@ -60,17 +60,27 @@ def fields_of(conn, deps, doc_type: str, data: bytes, mime: str) -> tuple[dict, 
             prepared = deps.store.prepared_values(sha)
             if prepared:
                 return {k: docproc.normalise(spec[k][0], prepared.get(k))[0] for k in spec}, "Prepared data for this sample scan"
-            if deps.gemini is None:
+            cached = deps.store.cached_extraction(sha, deps.model, docproc.READ_PROMPT_VERSION)
+            if cached:
+                reading = docproc.Reading.model_validate(cached)
+            elif deps.gemini is None:
                 raise NotRead("AI reading is not configured")
-            reading = _gemini(conn, deps, lambda g: g.read(doc_type, data, mime))
+            else:
+                reading = _gemini(conn, deps, lambda g: g.read(doc_type, data, mime))
+                _remember(deps, sha, docproc.READ_PROMPT_VERSION, reading.model_dump_json())
             if not any(p.strip() for p in reading.pages):
                 raise NotRead("no readable text was found on the image")
             rows = docproc.check_and_shape(doc_type, docproc.Extraction(fields=reading.fields), reading.pages, {})
             return {r["field"]: r["value"] for r in rows}, "Read by AI from the image"
-        if deps.gemini is None:
-            raise NotRead("AI reading is not configured")
         redacted, mapping = docproc.redact(pages)
-        extraction = _gemini(conn, deps, lambda g: g.extract(doc_type, redacted))
+        cached = deps.store.cached_extraction(sha, deps.model, docproc.PROMPT_VERSION)
+        if cached:
+            extraction = docproc.Extraction.model_validate(cached)
+        elif deps.gemini is None:
+            raise NotRead("AI reading is not configured")
+        else:
+            extraction = _gemini(conn, deps, lambda g: g.extract(doc_type, redacted))
+            _remember(deps, sha, docproc.PROMPT_VERSION, extraction.model_dump_json())
         rows = docproc.check_and_shape(doc_type, extraction, pages, mapping)
         return {r["field"]: r["value"] for r in rows}, "Read by AI from the PDF's text"
     except Retry as e:
@@ -94,6 +104,18 @@ def problems(f: dict, applicant: dict, name: str | None) -> list[str]:
     if pan and applicant.get("pan") and pan != applicant["pan"].upper():
         out.append(f"PAN on the document is {pan}, the customer's is {applicant['pan'].upper()}")
     return out
+
+
+def _remember(deps, sha: str, prompt_version: str, output_json: str) -> None:
+    """Keep the AI's output under the file's hash, as the application reading does (jobs._process): when the file is carried into the
+    application it is not sent to the AI again. A failure to cache only costs a second reading later, so it never fails the upload."""
+    import logging
+
+    try:
+        deps.store.append("extraction_outputs", [{"source_sha256": sha, "document_id": None, "application_id": None, "model": deps.model,
+                                                  "prompt_version": prompt_version, "output_json": output_json}])
+    except Exception:  # noqa: BLE001
+        logging.getLogger(__name__).warning("could not cache the enquiry reading", exc_info=True)
 
 
 def summarise(doc_type: str, f: dict, applicant: dict | str) -> dict:

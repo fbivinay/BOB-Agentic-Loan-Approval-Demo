@@ -60,3 +60,11 @@ def test_missing_id():
     assert ip.missing_id([d("PAN_CARD"), d("ITR")]) == ["Aadhaar, passport or driving licence"]
     assert ip.missing_id([d("PAN_CARD"), d("DRIVING_LICENCE")]) == []
     assert ip.missing_id([d("PASSPORT")]) == ["PAN card"]
+
+
+def test_address_from_id_proof():
+    from app.routers.applications import parse_address
+    assert parse_address("67, 1st Cross Road, Bengaluru, Karnataka 560005") == {
+        "address_line": "67, 1st Cross Road", "city": "Bengaluru", "state": "Karnataka", "pincode": "560005"}
+    assert parse_address("Near the bus stand 575001") == {"pincode": "575001"}  # nothing guessed that is not clearly there
+    assert parse_address(None) == {}

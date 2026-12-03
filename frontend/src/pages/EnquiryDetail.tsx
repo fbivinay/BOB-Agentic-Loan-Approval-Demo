@@ -44,6 +44,7 @@ function Detail() {
   const [problem, setProblem] = useState<string | null>(null)
   const [rechecking, setRechecking] = useState(false)
   const [uploading, setUploading] = useState<'income' | 'id' | null>(null)
+  const [converting, setConverting] = useState(false)  // documents move across and the AI verifies them before the application opens
   useEffect(() => { if (e) setLoan(loanOf(e)) }, [e])
 
   if (error) return <Banner tone="problem">{error.message}</Banner>
@@ -66,8 +67,10 @@ function Detail() {
   }
 
   async function convert() {
+    setConverting(true)
     const r = await run(() => api<{ application_id: string; reference: string; warnings: string[] }>(`/enquiries/${e!.id}/convert`,
       { body: { expected_version: e!.version, confirm: true } }), { onDone: reload })
+    setConverting(false)
     if (r) {
       toast.success(`Application ${r.reference} created`)
       r.warnings.forEach((w) => toast.warning(w))
@@ -150,6 +153,7 @@ function Detail() {
         setRechecking(false)
       } : undefined} />
 
+      {converting && <AiReviewing label="the documents as they move into the application" />}
       {docSection(false)}
       {docSection(true)}
 
