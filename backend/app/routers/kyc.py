@@ -65,15 +65,18 @@ def search(q: str | None = Query(default=None, max_length=60), status: Literal["
         where, params = where + " AND (full_name ILIKE %s OR customer_id = %s OR pan = %s)", [f"%{s}%", s.upper(), s.upper()]
     period, pparams = in_period("updated_at", since, until)
     where, params = where + period, params + pparams
-    by = lambda col, extra, xp: {r["k"]: r["n"] for r in conn.execute(f"SELECT {col} AS k, count(*) AS n FROM kyc_profiles{where}{extra} GROUP BY 1", (*params, *xp)).fetchall()}
-    counts = {"status": by("kyc_status", " AND source = %s" if source else "", [source] if source else []),
-              "source": by("source", " AND kyc_status = %s" if status else "", [status] if status else [])}
+    by = lambda col, extra, xp: conn.execute(f"SELECT {col} AS k, count(*) AS n FROM kyc_profiles{where}{extra} GROUP BY 1", (*params, *xp))  # noqa: E731
     sql, sp = where, list(params)
     if status:
         sql, sp = sql + " AND kyc_status = %s", sp + [status]
     if source:
         sql, sp = sql + " AND source = %s", sp + [source]
-    rows = conn.execute(f"SELECT * FROM kyc_profiles{sql} ORDER BY updated_at DESC, customer_id LIMIT %s", (*sp, limit)).fetchall()
+    with conn.pipeline():  # the three queries in one round trip
+        by_status = by("kyc_status", " AND source = %s" if source else "", [source] if source else [])
+        by_source = by("source", " AND kyc_status = %s" if status else "", [status] if status else [])
+        listed = conn.execute(f"SELECT * FROM kyc_profiles{sql} ORDER BY updated_at DESC, customer_id LIMIT %s", (*sp, limit))
+        counts = {"status": {r["k"]: r["n"] for r in by_status.fetchall()}, "source": {r["k"]: r["n"] for r in by_source.fetchall()}}
+        rows = listed.fetchall()
     return {"total": sum(counts["status"].values()), "counts": counts,
             "profiles": [{"id": str(r["id"]), "customer_id": r["customer_id"], "pan": r["pan"], "full_name": r["full_name"], "city": r["city"],
                           "kyc_status": r["kyc_status"], "verified_on": r["verified_on"].isoformat() if r["verified_on"] else None,

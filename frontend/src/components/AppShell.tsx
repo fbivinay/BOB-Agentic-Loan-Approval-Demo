@@ -6,6 +6,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { navFor } from '@/lib/nav'
+import { prefetchFirstScreens } from '@/lib/prefetch'
 import { ROLE_LABEL, useSession } from '@/lib/session'
 import { cn } from '@/lib/utils'
 
@@ -74,6 +75,13 @@ export function AppShell() {
   const panel = useRef<HTMLDivElement>(null)
   const { pathname } = useLocation()
   useEffect(() => { panel.current?.scrollTo({ top: 0 }) }, [pathname])
+  // Once the first page has had its own reads, the other pages' first screens load in the background.
+  useEffect(() => {
+    if (!me) return
+    const ctl = new AbortController()
+    const id = window.setTimeout(() => void prefetchFirstScreens(me.permissions, ctl.signal), 1500)
+    return () => { window.clearTimeout(id); ctl.abort() }
+  }, [me])
   if (!me) return null
 
   async function leave() {

@@ -156,8 +156,8 @@
   --input: var(--line-strong);
   --ring: var(--brand);
 
-  /* Entrance timing: the page assembles as the loading cover lifts (it fades from 2.1 s to 2.5 s). */
-  --enter-at: 2100ms;
+  /* Entrance timing: the page assembles as the loading cover lifts (it fades from 0.9 s to 1.2 s). */
+  --enter-at: 900ms;
   --rise-y: 48px;  --rise-s: 0.97;
   --card-y: 64px;  --card-s: 0.92;
 }
@@ -465,13 +465,13 @@ body::before {
     scale var(--t-lift) var(--ease-out),
     translate var(--t-lift) var(--ease-out),
     box-shadow var(--t-lift) var(--ease-out);
-  animation: card-in 560ms var(--ease) var(--enter-at) both;
+  animation: card-in 320ms var(--ease-out) var(--enter-at) both;
 }
-.grid > .figure:nth-child(2) { animation-delay: calc(var(--enter-at) + 80ms); }
-.grid > .figure:nth-child(3) { animation-delay: calc(var(--enter-at) + 160ms); }
-.grid > .figure:nth-child(4) { animation-delay: calc(var(--enter-at) + 240ms); }
-.grid > .figure:nth-child(5) { animation-delay: calc(var(--enter-at) + 320ms); }
-.grid > .figure:nth-child(6) { animation-delay: calc(var(--enter-at) + 390ms); }
+.grid > .figure:nth-child(2) { animation-delay: calc(var(--enter-at) + 30ms); }
+.grid > .figure:nth-child(3) { animation-delay: calc(var(--enter-at) + 60ms); }
+.grid > .figure:nth-child(4) { animation-delay: calc(var(--enter-at) + 90ms); }
+.grid > .figure:nth-child(5) { animation-delay: calc(var(--enter-at) + 120ms); }
+.grid > .figure:nth-child(6) { animation-delay: calc(var(--enter-at) + 150ms); }
 /* Inside a figures panel the boxes arrive with the panel, as one piece. Running their own entrance
    on top of the panel's made the frame and its boxes move at two different speeds. */
 .figures-panel .figure,
@@ -704,8 +704,8 @@ main > * > :nth-child(n + 3) { animation-delay: calc(var(--enter-at) + 80ms); }
 }
 
 /* --------------------------------------------------------- loading cover -- */
-/* Pure CSS, from first paint: the bar fills slowly and evenly over 2.1 s, the percentage counts with it,
-   and the cover fades away by 2.5 s. Any click or key ends it. It plays on every load of the sign-in page and
+/* Pure CSS, from first paint: the bar fills evenly over 0.9 s, the percentage counts with it,
+   and the cover fades away by 1.2 s. Any click or key ends it. It plays on every load of the sign-in page and
    elsewhere once every six hours (index.html sets data-no-cover otherwise). */
 @property --splash-pct {
   syntax: "<integer>";
@@ -720,7 +720,7 @@ main > * > :nth-child(n + 3) { animation-delay: calc(var(--enter-at) + 80ms); }
   place-items: center;
   /* The app's frame: a white surround with the page as an inset, bordered panel. */
   background: var(--surface);
-  animation: splash-out 400ms var(--ease) 2100ms forwards;
+  animation: splash-out 300ms var(--ease) 900ms forwards;
 }
 .splash::before {
   content: "";
@@ -773,7 +773,7 @@ html[data-no-cover] .splash { display: none; }
   height: 100%;
   border-radius: 999px;
   background: var(--brand);
-  animation: splash-fill 2100ms cubic-bezier(0.37, 0, 0.63, 1) both; /* ease-in-out sine: no jumps at either end */
+  animation: splash-fill 900ms cubic-bezier(0.37, 0, 0.63, 1) both; /* ease-in-out sine: no jumps at either end */
 }
 @keyframes splash-fill { from { width: 0%; } to { width: 100%; } }
 .splash__pct {
@@ -782,7 +782,7 @@ html[data-no-cover] .splash { display: none; }
   font-variant-numeric: tabular-nums;
   color: var(--ink-2);
   counter-reset: splash-pct var(--splash-pct);
-  animation: splash-count 2100ms cubic-bezier(0.37, 0, 0.63, 1) both;
+  animation: splash-count 900ms cubic-bezier(0.37, 0, 0.63, 1) both;
 }
 .splash__pct::after { content: counter(splash-pct) "%"; }
 @keyframes splash-count { from { --splash-pct: 0; } to { --splash-pct: 100; } }

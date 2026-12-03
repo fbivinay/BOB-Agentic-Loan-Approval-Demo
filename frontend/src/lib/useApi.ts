@@ -12,6 +12,8 @@ export function useApi<T>(path: string | null, opts: { pollMs?: number; until?: 
   const [nonce, setNonce] = useState(0)
   const until = useRef(opts.until)
   until.current = opts.until
+  const polls = useRef(Boolean(opts.pollMs))
+  polls.current = Boolean(opts.pollMs)
   const reload = useCallback(() => setNonce((n) => n + 1), [])
   const polled = useRef(false)
 
@@ -33,8 +35,16 @@ export function useApi<T>(path: string | null, opts: { pollMs?: number; until?: 
     const gen = cacheGeneration()
     const quiet = polled.current // a poll re-reads in the background: no progress bar every few seconds
     polled.current = false
+    // An answer identical to what is on screen keeps the same object, so a long table is not drawn a second time for nothing.
+    // Not while polling: the next poll is timed from each new answer.
+    const keepSame = !polls.current
     api<T>(path, { signal: ctl.signal, quiet })
-      .then((d) => { remember(path, d, gen); if (!ctl.signal.aborted) { setData(d); setError(undefined) } })
+      .then((d) => {
+        remember(path, d, gen)
+        if (ctl.signal.aborted) return
+        setData((old) => (keepSame && old !== undefined && JSON.stringify(old) === JSON.stringify(d) ? old : d))
+        setError(undefined)
+      })
       .catch((e) => { if (!ctl.signal.aborted) setError(e instanceof ApiError ? e : new ApiError(0, String(e))) })
       .finally(() => { if (!ctl.signal.aborted) setLoading(false) })
     return () => ctl.abort()

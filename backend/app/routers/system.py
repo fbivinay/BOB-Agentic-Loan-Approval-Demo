@@ -10,28 +10,33 @@ from app import analytics
 from app.auth import Staff, require_permission
 from app.config import settings
 from app.db import get_conn
-from app.routers.policy import _stale
+from app.routers.policy import STALE_SQL, stale_view
 
 router = APIRouter(tags=["system"])
 
 
 @router.get("/system/health")
 def health(staff: Staff = Depends(require_permission("system.view")), conn=Depends(get_conn)):
-    q = lambda sql, *p: conn.execute(sql, p).fetchall()  # noqa: E731
-    last_run = conn.execute("SELECT id, status, trigger, started_at, finished_at, reports, proposals, errors, actions_run_url FROM monitor_runs "
-                            "ORDER BY started_at DESC LIMIT 1").fetchone()
-    monitor = _stale(conn) | {"last_run": None if last_run is None else {
+    with conn.pipeline():  # every read in one round trip: issue them all, then fetch
+        cur = [conn.execute(sql) for sql in (
+            "SELECT id, status, trigger, started_at, finished_at, reports, proposals, errors, actions_run_url FROM monitor_runs ORDER BY started_at DESC LIMIT 1",
+            STALE_SQL,
+            "SELECT kind, status, count(*) AS n, min(run_after) FILTER (WHERE status = 'QUEUED') AS oldest_queued FROM jobs GROUP BY kind, status ORDER BY kind, status",
+            "SELECT kind, last_error, updated_at, application_id FROM jobs WHERE status = 'FAILED' ORDER BY updated_at DESC LIMIT 10",
+            "SELECT status, count(*) AS n FROM documents WHERE status IN ('UPLOADED', 'AWAITING_OCR', 'NEEDS_MANUAL_REVIEW', 'EXTRACTED') GROUP BY status",
+            "SELECT status, count(*) AS n FROM email_outbox GROUP BY status",
+            "SELECT service, used FROM usage_counters WHERE day = (now() AT TIME ZONE 'Asia/Kolkata')::date",
+            "SELECT status, count(*) AS n FROM analytics_outbox GROUP BY status",
+            "SELECT (SELECT count(*) FROM policy_change_reports WHERE status = 'NEW') AS new_reports, "
+            "(SELECT count(*) FROM policy_change_proposals WHERE status = 'OPEN') AS open_proposals",
+        )]
+        last_run, stale_row = cur[0].fetchone(), cur[1].fetchone()
+        jobs, failed, docs, emails, usage, analytics = (c.fetchall() for c in cur[2:8])
+        policy = cur[8].fetchone()
+    monitor = stale_view(stale_row) | {"last_run": None if last_run is None else {
         "id": str(last_run["id"]), "status": last_run["status"], "trigger": last_run["trigger"], "started_at": last_run["started_at"].isoformat(),
         "finished_at": last_run["finished_at"].isoformat() if last_run["finished_at"] else None, "reports": last_run["reports"],
         "proposals": last_run["proposals"], "errors": last_run["errors"], "actions_run_url": last_run["actions_run_url"]}}
-    jobs = q("SELECT kind, status, count(*) AS n, min(run_after) FILTER (WHERE status = 'QUEUED') AS oldest_queued FROM jobs GROUP BY kind, status ORDER BY kind, status")
-    failed = q("SELECT kind, last_error, updated_at, application_id FROM jobs WHERE status = 'FAILED' ORDER BY updated_at DESC LIMIT 10")
-    docs = q("SELECT status, count(*) AS n FROM documents WHERE status IN ('UPLOADED', 'AWAITING_OCR', 'NEEDS_MANUAL_REVIEW', 'EXTRACTED') GROUP BY status")
-    emails = q("SELECT status, count(*) AS n FROM email_outbox GROUP BY status")
-    usage = q("SELECT service, used FROM usage_counters WHERE day = (now() AT TIME ZONE 'Asia/Kolkata')::date")
-    analytics = q("SELECT status, count(*) AS n FROM analytics_outbox GROUP BY status")
-    policy = conn.execute("SELECT (SELECT count(*) FROM policy_change_reports WHERE status = 'NEW') AS new_reports, "
-                          "(SELECT count(*) FROM policy_change_proposals WHERE status = 'OPEN') AS open_proposals").fetchone()
     caps = {"gemini": settings.gemini_daily_cap, "resend": settings.resend_daily_cap, "upload": settings.upload_daily_cap}
     alerts = []
     if monitor["stale"]:

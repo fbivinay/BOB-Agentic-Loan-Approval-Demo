@@ -1,12 +1,13 @@
 import { Inbox } from 'lucide-react'
 import { EmptyState } from '@/components/EmptyState'
-import { useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import {
   flexRender,
   getCoreRowModel,
   getSortedRowModel,
   useReactTable,
   type ColumnDef,
+  type Row as TableRow,
   type SortingState,
 } from '@tanstack/react-table'
 import { ArrowDown, ArrowUp, ChevronsUpDown } from 'lucide-react'
@@ -45,6 +46,20 @@ export function DataTable<T>({
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
   })
+
+  // A long list is drawn a slice per frame: the first rows show at once and the page stays responsive while the rest fill in
+  // (a thousand rows in one go froze the screen). Rows are memoised, so each frame draws only its new slice.
+  const all = table.getRowModel().rows
+  const [drawn, setDrawn] = useState(SLICE)
+  useEffect(() => {
+    if (drawn >= all.length) return
+    const id = requestAnimationFrame(() => setDrawn((n) => n + SLICE))
+    return () => cancelAnimationFrame(id)
+  }, [drawn, all.length])
+  // One click handler for every row whatever the page passes, so a re-render of the page does not re-draw every row.
+  const clickRef = useRef(onRowClick)
+  clickRef.current = onRowClick
+  const click = useCallback((r: T) => clickRef.current?.(r), [])
 
   // Columns may fix their share of the width with `meta: { width: '25%' }`, so tables stacked on
   // one page line up. Without any, the browser sizes columns to their content as before.
@@ -108,20 +123,27 @@ export function DataTable<T>({
                   ))}
                 </tr>
               ))
-            : table.getRowModel().rows.map((row, i) => (
-                <tr
-                  key={row.id}
-                  onClick={onRowClick ? () => onRowClick(row.original) : undefined}
-                  className={cn(onRowClick && 'cursor-pointer')}
-                >
-                  {serial && <td className="text-xs tabular-nums text-muted-foreground">{i + 1}</td>}
-                  {row.getVisibleCells().map((cell) => (
-                    <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>
-                  ))}
-                </tr>
+            : (all.length > drawn ? all.slice(0, drawn) : all).map((row, i) => (
+                <Row key={row.id} row={row} n={i + 1} serial={serial} onRowClick={onRowClick ? click : undefined} columns={columns} />
               ))}
         </tbody>
       </table>
     </div>
   )
 }
+
+const SLICE = 120
+
+// `columns` is not read here: it is in the props so that new column definitions (cells that read page state) re-draw the row.
+type RowProps<T> = { row: TableRow<T>; n: number; serial: boolean; onRowClick?: (row: T) => void; columns: ColumnDef<T, any>[] }
+
+const Row = memo(function Row<T>({ row, n, serial, onRowClick }: RowProps<T>) {
+  return (
+    <tr onClick={onRowClick ? () => onRowClick(row.original) : undefined} className={cn(onRowClick && 'cursor-pointer')}>
+      {serial && <td className="text-xs tabular-nums text-muted-foreground">{n}</td>}
+      {row.getVisibleCells().map((cell) => (
+        <td key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</td>
+      ))}
+    </tr>
+  )
+}) as <T>(props: RowProps<T>) => ReactElement

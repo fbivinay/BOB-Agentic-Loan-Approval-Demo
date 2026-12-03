@@ -159,13 +159,16 @@ def list_applications(status: APP_STATUS | None = None, q: str | None = Query(de
             params += [f"%{s}%", s.upper()]
     period, period_params = in_period("ap.updated_at", since, until)
     where, params = where + period, params + period_params
-    counts = {r["status"]: r["n"] for r in conn.execute("SELECT ap.status, count(*) AS n" + where + " GROUP BY 1", params).fetchall()}
-    if status:
-        where += " AND ap.status = %s"
-        params.append(status)
-    rows = conn.execute("SELECT ap.id, ap.reference, ap.status, ap.version, ap.requested_amount, ap.requested_tenure_months, ap.updated_at, "
-                        "ap.intake_completed_at, a.full_name, a.customer_id, a.bank_relationship, a.mobile" + where
-                        + " ORDER BY ap.updated_at DESC LIMIT %s", [*params, LIST_LIMIT]).fetchall()
+    with conn.pipeline():  # both queries in one round trip
+        by_status = conn.execute("SELECT ap.status, count(*) AS n" + where + " GROUP BY 1", params)
+        if status:
+            where += " AND ap.status = %s"
+            params = [*params, status]
+        listed = conn.execute("SELECT ap.id, ap.reference, ap.status, ap.version, ap.requested_amount, ap.requested_tenure_months, ap.updated_at, "
+                              "ap.intake_completed_at, a.full_name, a.customer_id, a.bank_relationship, a.mobile" + where
+                              + " ORDER BY ap.updated_at DESC LIMIT %s", [*params, LIST_LIMIT])
+        counts = {r["status"]: r["n"] for r in by_status.fetchall()}
+        rows = listed.fetchall()
     return {"counts": counts, "applications": [{"id": str(r["id"]), "reference": r["reference"], "status": r["status"], "version": r["version"], "full_name": r["full_name"],
                               "customer_id": r["customer_id"], "relationship": r["bank_relationship"], "requested_amount": str(r["requested_amount"]),
                               "requested_tenure_months": r["requested_tenure_months"], "intake_completed": r["intake_completed_at"] is not None,

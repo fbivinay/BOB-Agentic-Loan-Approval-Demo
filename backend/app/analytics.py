@@ -14,6 +14,7 @@ History is the generator's synthetic record (2024-2026); live is what people did
 
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from app.db import staff_tx
@@ -124,7 +125,10 @@ def overview(run=None, now: float | None = None) -> dict:
     now = time.time() if now is None else now
     if "at" in _cache and now - _cache["at"] < CACHE_SECONDS:
         return _cache["data"]
-    data = {k: [{c: _plain(v) for c, v in r.items()} for r in run(sql.replace("{P}", settings.gcp_project), {})] for k, sql in QUERIES.items()}
+    # all the KPI queries at once: one after another they take about a second each
+    with ThreadPoolExecutor(max_workers=len(QUERIES)) as ex:
+        futures = {k: ex.submit(run, sql.replace("{P}", settings.gcp_project), {}) for k, sql in QUERIES.items()}
+        data = {k: [{c: _plain(v) for c, v in r.items()} for r in f.result()] for k, f in futures.items()}
     hist = [r for r in data["monthly"] if r["source"] == "HISTORICAL"]
     live = [r for r in data["monthly"] if r["source"] == "LIVE"]
     decided = lambda rs: sum(r["decisions"] for r in rs)  # noqa: E731

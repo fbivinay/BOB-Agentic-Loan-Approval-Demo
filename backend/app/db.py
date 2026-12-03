@@ -5,9 +5,11 @@ The decisive human-only checks use explicit columns validated in the database, n
 """
 
 import atexit
+import time
 from contextlib import contextmanager
 from functools import lru_cache
 from uuid import UUID
+from weakref import WeakKeyDictionary
 
 import psycopg
 from psycopg.rows import dict_row
@@ -24,13 +26,28 @@ def connect() -> psycopg.Connection:
     return psycopg.connect(settings.supabase_db_url, row_factory=dict_row, autocommit=True)
 
 
+_returned: "WeakKeyDictionary[psycopg.Connection, float]" = WeakKeyDictionary()  # when each connection last went back to the pool
+IDLE_CHECK_SECONDS = 30
+
+
+def _check(conn: psycopg.Connection) -> None:
+    """Probes only a connection that sat idle (the pooler may have closed it while the free instance slept). A connection used
+    moments ago is alive, and the probe costs a full round trip to the database on every request."""
+    if time.monotonic() - _returned.get(conn, 0.0) > IDLE_CHECK_SECONDS:
+        ConnectionPool.check_connection(conn)
+
+
+def _mark_returned(conn: psycopg.Connection) -> None:
+    _returned[conn] = time.monotonic()
+
+
 @lru_cache(maxsize=1)
 def pool() -> ConnectionPool:
     """Open connections kept for reuse: a fresh Supabase connection costs a TLS handshake (most of a request's time).
     `check` drops a connection the pooler closed while the free instance slept. Session-mode pooler, so prepared statements are fine."""
     if not settings.supabase_db_url:
         raise RuntimeError("SUPABASE_DB_URL is not configured")
-    p = ConnectionPool(settings.supabase_db_url, min_size=1, max_size=8, max_idle=240, check=ConnectionPool.check_connection,
+    p = ConnectionPool(settings.supabase_db_url, min_size=1, max_size=8, max_idle=240, check=_check, reset=_mark_returned,
                        kwargs={"row_factory": dict_row, "autocommit": True}, open=True)
     atexit.register(p.close)
     return p

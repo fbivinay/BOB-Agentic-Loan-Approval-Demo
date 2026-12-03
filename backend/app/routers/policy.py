@@ -90,8 +90,14 @@ def monitor_run(x_internal_token: str = Header(default=""), x_actions_run_url: s
 
 def _stale(conn, interval_hours: int = 24) -> dict:
     """'Stale monitoring' when no run succeeded within twice the interval (plan section 8)."""
-    last = conn.execute("SELECT max(finished_at) AS at FROM monitor_runs WHERE status IN ('SUCCEEDED', 'PARTIAL')").fetchone()["at"]
-    hours = conn.execute("SELECT extract(epoch FROM now() - %s) / 3600 AS h", (last,)).fetchone()["h"] if last else None
+    return stale_view(conn.execute(STALE_SQL).fetchone(), interval_hours)
+
+
+STALE_SQL = "SELECT max(finished_at) AS at, extract(epoch FROM now() - max(finished_at)) / 3600 AS h FROM monitor_runs WHERE status IN ('SUCCEEDED', 'PARTIAL')"
+
+
+def stale_view(row: dict, interval_hours: int = 24) -> dict:
+    last, hours = row["at"], row["h"]
     return {"last_success": last.isoformat() if last else None, "hours_since": round(float(hours), 1) if hours is not None else None,
             "stale": last is None or float(hours) > 2 * interval_hours, "interval_hours": interval_hours}
 

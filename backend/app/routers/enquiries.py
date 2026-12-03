@@ -225,12 +225,15 @@ def list_enquiries(status: Literal["DRAFT", "CONVERTED", "CLOSED"] | None = None
             params += [f"%{s}%", s.upper()]
     period, period_params = in_period("e.updated_at", since, until)
     where, params = where + period, params + period_params
-    counts = {r["status"]: r["n"] for r in conn.execute("SELECT e.status, count(*) AS n" + where + " GROUP BY 1", params).fetchall()}
-    if status:
-        where += " AND e.status = %s"
-        params.append(status)
-    rows = conn.execute("SELECT e.*, a.customer_id, a.bank_relationship, a.full_name, a.date_of_birth, a.mobile, a.pan, a.employment_type, a.is_staff, "
-                        "a.residency_status" + where + " ORDER BY e.updated_at DESC LIMIT %s", [*params, LIST_LIMIT]).fetchall()
+    with conn.pipeline():  # both queries in one round trip
+        by_status = conn.execute("SELECT e.status, count(*) AS n" + where + " GROUP BY 1", params)
+        if status:
+            where += " AND e.status = %s"
+            params = [*params, status]
+        listed = conn.execute("SELECT e.*, a.customer_id, a.bank_relationship, a.full_name, a.date_of_birth, a.mobile, a.pan, a.employment_type, a.is_staff, "
+                              "a.residency_status" + where + " ORDER BY e.updated_at DESC LIMIT %s", [*params, LIST_LIMIT])
+        counts = {r["status"]: r["n"] for r in by_status.fetchall()}
+        rows = listed.fetchall()
     return {"counts": counts, "enquiries": [view(r) for r in rows]}
 
 
