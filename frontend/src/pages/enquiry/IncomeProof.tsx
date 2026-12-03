@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, FileDown, FileText, Loader2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { API_URL } from '@/lib/api'
@@ -112,6 +112,33 @@ export function IncomeCheckResult({ check, customerId }: { check: IncomeCheck; c
           ))}
         </div>
       )}
+    </div>
+  )
+}
+
+const REVIEW_STEPS = ['Reading the document', 'Finding the income figures', 'Checking the name and the period', 'Working out the monthly income']
+
+/** While the AI reads an income document: its steps light up one after another (only opacity and transform animate: no lag). */
+export function AiReviewing({ label }: { label: string }) {
+  const [step, setStep] = useState(0)
+  useEffect(() => {
+    const id = window.setInterval(() => setStep((s) => Math.min(s + 1, REVIEW_STEPS.length - 1)), 1600)
+    return () => window.clearInterval(id)
+  }, [])
+  return (
+    <div className="ai-review space-y-2 rounded-lg border border-brand/30 bg-brand/5 px-4 py-3" role="status" aria-live="polite">
+      <p className="flex items-center gap-2 text-sm font-medium">
+        <span className="ai-review__orb" aria-hidden="true" /> AI agents are reviewing {label}
+      </p>
+      <ol className="space-y-1 pl-1 text-xs">
+        {REVIEW_STEPS.map((s, i) => (
+          <li key={s} className={`ai-review__step flex items-center gap-2 ${i < step ? 'is-done' : i === step ? 'is-active' : ''}`}>
+            {i < step ? <CheckCircle2 className="size-3.5 text-good" /> : i === step ? <Loader2 className="size-3.5 animate-spin text-brand" />
+              : <span className="inline-block size-3.5 rounded-full border border-line" />}
+            {s}
+          </li>
+        ))}
+      </ol>
     </div>
   )
 }

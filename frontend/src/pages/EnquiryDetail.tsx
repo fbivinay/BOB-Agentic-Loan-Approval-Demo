@@ -18,7 +18,7 @@ import { dateTimeIN } from '@/lib/format'
 import type { Enquiry } from '@/lib/types'
 import { Indicative } from '@/pages/enquiry/Indicative'
 import { DocumentFields, LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
-import { IncomeCheckResult, IncomePicker, ReadingRow, type IncomeType } from '@/pages/enquiry/IncomeProof'
+import { AiReviewing, IncomeCheckResult, IncomePicker, ReadingRow, type IncomeType } from '@/pages/enquiry/IncomeProof'
 
 const loanOf = (e: Enquiry): Loan => {
   const i = e.indicative.inputs
@@ -124,6 +124,7 @@ function Detail() {
         {e.income_documents.length > 0
           ? <ul className="divide-y divide-line">{e.income_documents.map((d) => <ReadingRow key={d.id} name={d.original_name} reading={d.reading} />)}</ul>
           : <p className="text-sm text-muted-foreground">No income proof uploaded yet.</p>}
+        {uploading && <AiReviewing label="the income proof" />}
         {editable && (
           <IncomePicker busy={uploading} onPick={async (type: IncomeType, file: File) => {
             setUploading(true)

@@ -83,7 +83,8 @@ def salary_slip(name: str, employer: str, designation: str, month: date, net: De
 
 
 def itr(name: str, pan: str, ay: str, gross_total: Decimal, kind: str) -> bytes:
-    return _doc("Income Tax Return - Acknowledgement (ITR-V)", [f"Assessment year: {ay}", f"Name: {name}", f"PAN: {pan}",
+    fy = f"{int(ay[:4]) - 1}-{ay[2:4]}"  # the financial year the income was earned in: AY 2026-27 is the income of FY 2025-26
+    return _doc("Income Tax Return - Acknowledgement (ITR-V)", [f"Financial year: {fy}", f"Assessment year: {ay}", f"Name: {name}", f"PAN: {pan}",
                                                                  f"Form: {'ITR-3' if kind == 'BUSINESS' else 'ITR-4' if kind == 'PROFESSIONAL' else 'ITR-1'}"], [
         (None, [["Computation of income", "Amount"], [f"Income from {'business or profession' if kind in ('BUSINESS', 'PROFESSIONAL') else 'salary or pension'}",
                                                        money(gross_total)], ["Gross total income", money(gross_total)],

@@ -178,15 +178,21 @@ def documents(folder: Path, c: dict, e: dict, rel: str, problem: str | None, pai
         yearly = net * 12 * Decimal("1.15")
         for ay, factor in (("2025-26", Decimal("0.92")), ("2026-27", Decimal(1))):
             gross = (yearly * factor * (Decimal("1.35") if problem == "INCOME_MISMATCH" else 1)).quantize(Decimal("1"))
-            f = f"ITR AY {ay}.pdf"
+            f = f"ITR FY {int(ay[:4]) - 1}-{ay[2:4]}.pdf"  # named by the year the income was earned
             (folder / f).write_bytes(td.itr(name, pan, ay, gross, kind))
             income_files.append(f)
         doc = "income tax returns"
         (folder / "Bank statement (6 months).pdf").write_bytes(td.bank_statement(name, bank, account, six, net, "", c["customer_id"], business=True))
         income_files.append("Bank statement (6 months).pdf")
         biz = e.get("employer_name") or f"{name.split()[-1]} Enterprises"
-        (folder / "Business proof.pdf").write_bytes(td.certificate("Business Registration Certificate", [
-            ("Business name", biz), ("Registration number", f"UDYAM-KR-{abs(hash(biz)) % 10**7:07d}"), ("Proprietor", name), ("Address", addr[:55])]))
+        if kind == "BUSINESS":  # a registered business: Udyam registration with its GSTIN
+            (folder / "Business proof (registration).pdf").write_bytes(td.certificate("Udyam Registration Certificate", [
+                ("Name of enterprise", biz), ("Udyam registration number", f"UDYAM-KR-03-{abs(hash(biz)) % 10**7:07d}"),
+                ("GSTIN", f"29{pan[:10]}1Z{abs(hash(pan)) % 10}"), ("Proprietor", name), ("Address", addr[:55])]))
+        else:  # a professional: registration with their council or institute
+            (folder / "Business proof (professional registration).pdf").write_bytes(td.certificate("Certificate of Practice", [
+                ("Name", name), ("Profession", e.get("designation") or "Consultant"), ("Registration number", f"REG/KA/{abs(hash(name)) % 10**6:06d}"),
+                ("Practice", biz), ("Address", addr[:55])]))
     else:
         (folder / "Pension payment order.pdf").write_bytes(td.certificate("Pension Payment Order", [
             ("Pensioner", name), ("PPO number", f"PPO-{abs(hash(c['customer_id'])) % 10**8:08d}"),
@@ -208,7 +214,7 @@ def readme(folder: Path, c: dict, e: dict, rel: str, score: str, files: list[str
         salary = [f"Salary paid into this Bank of Baroda account: **Yes** - {st['payer']}, about {st['average']:,} a month. Tick it, enter a declared "
                   f"income (try {st['average']:,} to see it match, or {int(st['average'] * 14 // 10):,} to see it differ) and check it.", ""] if st["average"] else [
                   "Salary paid into this Bank of Baroda account: **No** - leave the tick off (ticking it shows that no salary is paid into this bank).", ""]
-    rest = ["signed application form", "PAN card", "Aadhaar"] + (["business proof"] if job.startswith("SELF") else ["pension payment order"] if job == "PENSIONER" else [])
+    rest = ["signed application form", "PAN card", "Aadhaar"] + (["business proof (registration certificate)"] if job.startswith("SELF") else ["pension payment order"] if job == "PENSIONER" else [])
     (folder / "README.md").write_text("\n".join([
         f"# {c['full_name']}", "", f"{REL[rel][:-1]} · {JOB[job]} · {e.get('employer_name') or ''}", "",
         "## 1. Who is asking", "", *how, "", "## 2. Loan", "", f"Amount **{AMOUNT}**, tenure **{TENURE}** months (as on the signed application form).", "",
@@ -225,18 +231,18 @@ def main() -> int:
     emp = {r["customer_id"]: r for r in load("lh_raw", "employment") if r["is_current"] == "true"}
     bureau = {r["customer_id"]: r for r in load("lh_raw", "bureau_profiles")}
     if DEST.exists():
-        shutil.rmtree(DEST)
+        shutil.rmtree(DEST, ignore_errors=True)  # a file open in a viewer stays; everything else is rebuilt
     index, n_problem, conn = [], 0, connect()
     for rel in REL:
         for sc in SCORE:
             base = DEST / REL[rel] / SCORE[sc]
-            (base / OTHER).mkdir(parents=True)
+            (base / OTHER).mkdir(parents=True, exist_ok=True)
             (base / OTHER / "README.md").write_text(
                 "# Other income\n\nThe app has six employment types, so there is no separate customer here. Someone living on other income (rent, "
                 "freelance work, agriculture, interest) is registered as Self-employed (professional) and proves the income with income tax returns "
                 "for the last 2 years or a 6-month bank statement: use the folder 5 Self-employed professional.\n", encoding="utf-8")
             for job, jf in JOB_FOLDER.items():
-                (base / jf).mkdir(parents=True)
+                (base / jf).mkdir(parents=True, exist_ok=True)
                 pool = [cid for cid in sorted(cust) if cust[cid]["bank_relationship"] == rel and emp.get(cid, {}).get("employment_type") == job
                         and (bool(bureau.get(cid, {}).get("score")) == (sc == "yes")) and (sc == "none" or int(bureau[cid]["score"]) >= 650)]
                 people = [cust[cid] | {"score": bureau.get(cid, {}).get("score") or "", "employment": emp[cid]} for cid in pool[:2]]
@@ -254,7 +260,7 @@ def main() -> int:
                     paid_here = bool(st and st["average"])
                     label = "Proper documents" if problem is None else "Documents with a problem"
                     folder = base / jf / f"{label} - {c['full_name']} {c['customer_id'] if rel == 'ETB' else c['pan']}"
-                    folder.mkdir()
+                    folder.mkdir(parents=True, exist_ok=True)
                     files, problem_text = documents(folder, c, e, rel, problem, paid_here)
                     score = c["score"] or "-1 (no credit history)"
                     readme(folder, c, e, rel, score, files, problem_text, st)

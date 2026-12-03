@@ -14,7 +14,7 @@ import { checkApplicant, checkLoan, type ApplicantInput } from '@/lib/enquiryFor
 import { EMPLOYMENT } from '@/lib/documents'
 import type { CustomerHit, Enquiry, Indicative } from '@/lib/types'
 import { CreditScore } from '@/pages/enquiry/CreditScore'
-import { INCOME_TYPES, IncomePicker, type IncomeType } from '@/pages/enquiry/IncomeProof'
+import { AiReviewing, INCOME_TYPES, IncomePicker, type IncomeType } from '@/pages/enquiry/IncomeProof'
 import { checkUpload } from '@/lib/upload'
 import { DocumentFields, emptyLoan, LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
 
@@ -47,6 +47,27 @@ function NewEnquiry() {
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [check, setCheck] = useState<CreditCheck | null>(null)
+  // a new applicant's PAN fills the rest of the form from the PAN records
+  const [panNote, setPanNote] = useState<{ tone: 'good' | 'watch'; text: string; customerId?: string } | null>(null)
+  useEffect(() => {
+    if (mode !== 'new' || !PAN.test(person.pan)) { setPanNote(null); return }
+    const ctl = new AbortController()
+    api<Record<string, string | null> & { existing_customer_id?: string }>(`/customers/pan?pan=${person.pan}`, { signal: ctl.signal, quiet: true })
+      .then((r) => {
+        if (r.existing_customer_id) return setPanNote({ tone: 'watch', text: `This PAN belongs to an existing customer, ${r.existing_customer_id}.`, customerId: r.existing_customer_id })
+        setPerson((p) => ({ ...p, full_name: r.full_name ?? p.full_name, date_of_birth: r.date_of_birth ?? p.date_of_birth, gender: r.gender ?? p.gender,
+          mobile: r.mobile ?? p.mobile, email: r.email ?? p.email, residency_status: r.residency_status ?? p.residency_status,
+          employment_type: r.employment_type ?? p.employment_type }))
+        setPanNote({ tone: 'good', text: 'Details filled from the PAN records. Confirm them with the customer.' })
+      })
+      .catch((e) => { if (!ctl.signal.aborted) setPanNote({ tone: 'watch', text: e instanceof ApiError ? e.message : 'The PAN could not be looked up.' }) })
+    return () => ctl.abort()
+  }, [mode, person.pan])
+  async function pickExisting(id: string) {
+    const hit = (await api<{ results: CustomerHit[] }>(`/customers/suggest?q=${encodeURIComponent(id)}`)).results.find((h) => h.customer_id === id)
+    setMode('existing')
+    if (hit) setCustomer(hit)
+  }
   // income proof chosen in section 4: uploaded and read by the AI right after the draft is saved
   const [proofs, setProofs] = useState<{ type: IncomeType; file: File }[]>([])
   const [progress, setProgress] = useState<string | null>(null)
@@ -217,7 +238,11 @@ function NewEnquiry() {
                 {Object.entries(EMPLOYMENT).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </Field>
-            <div className="col-span-3"><Pill>New to bank</Pill></div>
+            <div className="col-span-3 flex flex-wrap items-center gap-2">
+              <Pill>New to bank</Pill>
+              {panNote && <span className={panNote.tone === 'good' ? 'text-sm text-good' : 'text-sm text-watch'}>{panNote.text}</span>}
+              {panNote?.customerId && <Button size="sm" variant="outline" onClick={() => void pickExisting(panNote.customerId!)}>Use {panNote.customerId}</Button>}
+            </div>
           </div>
         )}
       </section>
@@ -259,6 +284,7 @@ function NewEnquiry() {
             ))}
           </ul>
         )}
+        {progress && <AiReviewing key={progress} label={progress.replace('Reading ', '').replace(' with AI…', '')} />}
         <IncomePicker onPick={pick} busy={busy} />
       </section>
 

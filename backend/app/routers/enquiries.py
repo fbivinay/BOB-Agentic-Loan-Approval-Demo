@@ -249,6 +249,22 @@ def search_customers(q: str = Query(min_length=3, max_length=60), staff: Staff =
     return {"query": q, "results": [{k: (str(v) if isinstance(v, (date, Decimal)) else v) for k, v in r.items()} for r in rows]}
 
 
+@router.get("/customers/pan")
+def pan_lookup(pan: str = Query(pattern=r"^(SYNP\d{7}[A-Z]|[A-Z]{5}\d{4}[A-Z])$"), staff: Staff = Depends(require_permission("enquiry.manage")),
+               lakehouse=Depends(get_lakehouse)):
+    """A new applicant's details from the PAN records (as a PAN verification and the credit records would give them), to fill the form.
+    Someone who already banks here is found by customer ID instead."""
+    try:
+        r = lakehouse.credit_record(pan=pan)
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(503, f"The PAN records are unavailable right now ({type(e).__name__}); enter the details by hand") from None
+    if r is None:
+        raise HTTPException(404, "No record for this PAN: enter the details by hand")
+    if r.get("bank_relationship") == "ETB":
+        return {"existing_customer_id": r["customer_id"]}
+    return {k: (str(r[k]) if r.get(k) is not None else None) for k in ("full_name", "date_of_birth", "gender", "mobile", "email", "residency_status", "employment_type")}
+
+
 @router.get("/customers/suggest")
 def suggest_customers(q: str = Query(min_length=2, max_length=20), staff: Staff = Depends(require_permission("enquiry.manage")),
                       lakehouse=Depends(get_lakehouse)):
@@ -492,7 +508,16 @@ async def upload_income_proof(enquiry_id: UUID, request: Request, doc_type: Lite
     name = file_name.strip().replace("\\", "/").rsplit("/", 1)[-1]
     if name.rsplit(".", 1)[-1].lower() not in EXTENSIONS_OF[kind[1]]:
         raise HTTPException(415, f"The file's contents are {kind[0]}, which does not match its name")
-    return await run_in_threadpool(save_income_proof, conn, storage, deps, staff, enquiry_id, doc_type, name, kind, bytes(data), today)
+    try:
+        return await run_in_threadpool(save_income_proof, conn, storage, deps, staff, enquiry_id, doc_type, name, kind, bytes(data), today)
+    except HTTPException:
+        raise
+    except Exception as e:
+        import logging
+
+        logging.getLogger(__name__).exception("income proof upload failed")
+        # the kind of failure, never its details: enough to tell a storage, database or AI problem apart
+        raise HTTPException(500, f"The file could not be saved ({type(e).__name__}). Try again; if it keeps failing, upload it in the application.") from None
 
 
 def save_income_proof(conn, storage, deps, staff: Staff, enquiry_id: UUID, doc_type: str, name: str, kind: tuple[str, str], data: bytes, today: date) -> dict:

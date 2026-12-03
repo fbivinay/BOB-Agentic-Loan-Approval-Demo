@@ -835,3 +835,16 @@ html[data-no-cover] .splash { display: none; }
   background-position: right 0.5rem center;
   background-size: 1rem;
 }
+
+/* AI review of an uploaded document: a breathing orb and steps that light up in turn. Opacity and transform only, so it never stutters. */
+.ai-review { animation: rise-in 240ms var(--ease-out) both; }
+.ai-review__orb {
+  width: 0.7rem; height: 0.7rem; border-radius: 999px; background: var(--brand);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--brand) 45%, transparent);
+  animation: ai-orb 1.4s ease-in-out infinite;
+}
+@keyframes ai-orb { 0%, 100% { transform: scale(0.85); opacity: 0.7; } 50% { transform: scale(1.15); opacity: 1; } }
+.ai-review__step { opacity: 0.45; transition: opacity 300ms var(--ease), transform 300ms var(--ease); }
+.ai-review__step.is-active { opacity: 1; transform: translateX(2px); }
+.ai-review__step.is-done { opacity: 0.8; }
+@media (prefers-reduced-motion: reduce) { .ai-review__orb { animation: none; } }

@@ -65,6 +65,10 @@ def fields_of(conn, deps, doc_type: str, data: bytes, mime: str) -> tuple[dict, 
         return {r["field"]: r["value"] for r in rows}, "Read by AI from the PDF's text"
     except Retry as e:
         raise NotRead(e.note) from None
+    except NotRead:
+        raise
+    except Exception as e:  # noqa: BLE001  the AI service failed: the file is still kept, and read again in the application
+        raise NotRead(f"the AI could not read it right now ({type(e).__name__})") from None
 
 
 def summarise(doc_type: str, f: dict, applicant_name: str) -> dict:
