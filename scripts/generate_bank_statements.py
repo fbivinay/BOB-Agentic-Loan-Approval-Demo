@@ -41,28 +41,63 @@ def paid_here(cid: str, share: int) -> bool:
     return rng(cid, "salary-here").random() * 100 < share
 
 
-def statement(cid: str, emp: dict, account: dict, emi: Decimal, months: list[date], here: bool) -> list[tuple]:
+def statement(cid: str, emp: dict, account: dict, emi: Decimal, months: list[date], here: bool) -> tuple[list[tuple], list[tuple]]:
+    """(monthly totals, transaction lines) for one customer. Income paid here: the salary on the 1st (or the pension, or several business
+    receipts); everyone: a few transfers in, card and UPI spending, the EMI on the 5th. The running balance never goes below 500."""
     net = Decimal(emp.get("declared_monthly_net") or "30000")
     kind, payer = emp.get("employment_type", "SALARIED_PRIVATE"), emp.get("employer_name") or "Employer"
     r = rng(cid, "statement")
     balance = Decimal(account.get("avg_balance_6m") or "20000")
-    rows = []
+    months_out, lines, seq = [], [], 0
+    shops = ["UPI/Grocery mart", "UPI/Pharmacy", "POS/Fuel station", "UPI/Electricity bill", "NEFT/Rent", "POS/Restaurant", "UPI/Mobile recharge",
+             "ATM withdrawal", "UPI/Online shopping", "NEFT/School fees"]
+
+    def add(day: date, narration: str, txn_kind: str, credit=Decimal(0), debit=Decimal(0)):
+        nonlocal balance, seq
+        debit = min(debit, max(Decimal(0), balance + credit - 500))  # never below the minimum balance
+        balance += credit - debit
+        seq += 1
+        lines.append((cid, account["account_id"], seq, day, narration, txn_kind, credit, debit, balance))
+        return debit
+
     for m in months:
+        days = (date(m.year + (m.month == 12), m.month % 12 + 1, 1) - m).days
+        income, count, payer_name = Decimal(0), 0, None
         if here and kind.startswith("SELF_EMPLOYED"):
-            count = r.randint(3, 9)
-            salary = (net * Decimal(str(r.uniform(0.7, 1.3)))).quantize(Decimal("100"))
+            total = (net * Decimal(str(r.uniform(0.7, 1.3)))).quantize(Decimal("100"))
+            count = r.randint(3, 8)
+            parts = sorted(r.random() for _ in range(count - 1))
+            cuts = [Decimal(0), *[(total * Decimal(str(p))).quantize(Decimal("1")) for p in parts], total]
             payer_name = "Business receipts (UPI / NEFT)"
+            for i in range(count):
+                add(m.replace(day=r.randint(1, days)), f"UPI/NEFT receipt from customer {r.randint(100, 999)}", "BUSINESS", credit=cuts[i + 1] - cuts[i])
+            income = total
         elif here:
-            count, salary = 1, (net * Decimal(str(1 + r.uniform(-0.02, 0.02)))).quantize(Decimal("100"))
+            income, count = (net * Decimal(str(1 + r.uniform(-0.02, 0.02)))).quantize(Decimal("100")), 1
             payer_name = "Pension (PPO)" if kind == "PENSIONER" else f"Salary - {payer}"
-        else:
-            count, salary, payer_name = 0, Decimal(0), None
-        other = Decimal(r.randint(0, 6) * 2500 if here else r.randint(2, 12) * 2500)
-        spend = ((salary + other) * Decimal(str(r.uniform(0.6, 0.95)))).quantize(Decimal("1")) - (emi if here else 0)
-        spend = max(Decimal(0), spend)
-        balance = max(Decimal(500), balance + salary + other - spend - emi)
-        rows.append((cid, account["account_id"], m, salary, count, payer_name, other, emi, spend, balance))
-    return rows
+            add(m.replace(day=1), "PENSION CREDIT PPO" if kind == "PENSIONER" else f"NEFT/SALARY/{payer.upper()}", "PENSION" if kind == "PENSIONER" else "SALARY",
+                credit=income)
+        others = Decimal(0)
+        for _ in range(r.randint(1, 3) if here else r.randint(2, 5)):
+            amt = Decimal(r.choice([1500, 2500, 4000, 5000, 7500, 10000, 12000, 15000, 20000, 25000]))
+            others += amt
+            add(m.replace(day=r.randint(2, days)), f"IMPS/Transfer from {r.choice(['family', 'friend', 'own account', 'refund'])}", "TRANSFER_IN", credit=amt)
+        emi_paid = add(m.replace(day=min(5, days)), "EMI/BANK OF BARODA LOAN", "EMI", debit=emi) if emi else Decimal(0)
+        budget = ((income + others) * Decimal(str(r.uniform(0.55, 0.9)))).quantize(Decimal("1")) - emi_paid
+        spent = Decimal(0)
+        for _ in range(r.randint(4, 9)):
+            if budget - spent <= 0:
+                break
+            amt = min(budget - spent, Decimal(r.randint(3, 60) * 100))
+            spent += add(m.replace(day=r.randint(2, days)), r.choice(shops), "SPEND", debit=amt)
+        months_out.append((cid, account["account_id"], m, income, count, payer_name, others, emi_paid, spent, balance))
+    # lines in date order, with the running balance worked out again in that order
+    lines.sort(key=lambda t: (t[3], t[2]))
+    bal, ordered = Decimal(account.get("avg_balance_6m") or "20000"), []
+    for i, t in enumerate(lines, 1):
+        bal += t[6] - t[7]
+        ordered.append((*t[:2], i, *t[3:8], bal))
+    return months_out, ordered
 
 
 def main() -> int:
@@ -83,19 +118,28 @@ def main() -> int:
         if loan["status"] == "ACTIVE" and loan["repayment_account_id"] in accounts:
             emis[loan["customer_id"]] = emis.get(loan["customer_id"], Decimal(0)) + Decimal(loan["emi_amount"])
     months = months_before(date.today())
-    rows, here = [], 0
+    rows, lines, here = [], [], 0
     for c in customers:
         cid = c["customer_id"]
         if cid not in holders:
             continue
         h = paid_here(cid, share)
         here += h
-        rows += statement(cid, emp.get(cid, {}), holders[cid], emis.get(cid, Decimal(0)), months, h)
+        m_rows, t_rows = statement(cid, emp.get(cid, {}), holders[cid], emis.get(cid, Decimal(0)), months, h)
+        rows += m_rows
+        lines += t_rows
     with connect() as conn, staff_tx(conn, actor_type="SYSTEM"):
+        conn.execute("DELETE FROM bank_account_transactions")
         conn.execute("DELETE FROM bank_account_statements")
         with conn.cursor() as cur:
-            cur.executemany("INSERT INTO bank_account_statements (customer_id, account_id, month, salary_credits, salary_credit_count, salary_from, other_credits, "
-                            "emi_debits, other_debits, closing_balance) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)", rows)
+            with cur.copy("COPY bank_account_statements (customer_id, account_id, month, salary_credits, salary_credit_count, salary_from, other_credits, "
+                          "emi_debits, other_debits, closing_balance) FROM STDIN") as cp:
+                for r in rows:
+                    cp.write_row(r)
+            with cur.copy("COPY bank_account_transactions (customer_id, account_id, seq, txn_date, narration, kind, credit, debit, balance) FROM STDIN") as cp:
+                for t in lines:
+                    cp.write_row(t)
+    print(f"{len(lines)} transaction lines")
     print(f"{len(rows)} statement months for {len(rows) // 12} existing customers ({months[0]:%b %Y} to {months[-1]:%b %Y}); "
           f"income paid into this bank for {here} ({here * 100 // max(1, len(rows) // 12)}%)")
     return 0

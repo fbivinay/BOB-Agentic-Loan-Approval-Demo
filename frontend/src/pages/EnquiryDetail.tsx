@@ -120,7 +120,7 @@ function Detail() {
 
       <section className="card space-y-3">
         <h2 className="section-head">Income proof</h2>
-        {e.indicative.income_check && <IncomeCheckResult check={e.indicative.income_check} />}
+        {e.indicative.income_check && <IncomeCheckResult check={e.indicative.income_check} customerId={e.applicant.customer_id} />}
         {e.income_documents.length > 0
           ? <ul className="divide-y divide-line">{e.income_documents.map((d) => <ReadingRow key={d.id} name={d.original_name} reading={d.reading} />)}</ul>
           : <p className="text-sm text-muted-foreground">No income proof uploaded yet.</p>}

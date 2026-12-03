@@ -71,7 +71,7 @@ export function DocumentFields({ value, onChange, existingCustomer, customerId, 
             </Button>
           </div>
           {problem && <p className="text-sm text-problem">{problem}</p>}
-          {check && <IncomeCheckResult check={check} />}
+          {check && <IncomeCheckResult check={check} customerId={customerId} />}
         </div>
       )}
     </fieldset>

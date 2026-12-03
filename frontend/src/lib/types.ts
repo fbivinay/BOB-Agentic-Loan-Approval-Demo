@@ -5,7 +5,7 @@ export type DocGroup = { group: string; label: string; options: DocItem[] }
 // The declared income against this bank's own statement (salary credited here)
 export type IncomeCheck = { verdict: 'MATCHES' | 'DIFFERS' | 'NO_INCOME' | 'NO_STATEMENT' | 'NOT_DECLARED'; text: string; declared: string | null
   average: string | null; months: number; months_with_income: number; payer: string | null; difference_percent?: string
-  by_month: { month: string; income: string; credits: number }[] }
+  by_month: { month: string; income: string; credits: number; largest_credit: string | null; total_credits: string | null }[] }
 // What the AI read from an income document at the enquiry (unverified until the application)
 export type IncomeReading = { kind: string; name?: string | null; name_matches?: boolean | null; issuer?: string | null; period?: string | null
   monthly_income?: string | null; basis?: string; emi_per_month?: string; read_how?: string; not_read?: string }

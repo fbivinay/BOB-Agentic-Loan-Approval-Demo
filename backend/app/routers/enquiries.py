@@ -269,6 +269,23 @@ def check_declared_income(body: IncomeCheck, staff: Staff = Depends(require_perm
     return bank_statement.check(body.declared_net_income, s, rs.param("income.evidence_tolerance_percent", "ETB_EST").value)
 
 
+@router.get("/enquiries/statement.pdf")
+def statement_pdf(customer_id: str = Query(pattern=r"^BOB-C\d{4}$"), staff: Staff = Depends(require_permission("enquiry.manage")),
+                  conn=Depends(get_conn), lakehouse=Depends(get_lakehouse), today: date = Depends(get_today)):
+    """The last 6 months of an existing customer's Bank of Baroda account statement as a PDF, to check the income by hand."""
+    from fastapi.responses import Response
+
+    lines = bank_statement.transactions(conn, customer_id, today)
+    if not lines:
+        raise HTTPException(404, "No statement is on record for this customer's account")
+    c = lakehouse.customer(customer_id) or {"customer_id": customer_id}
+    with staff_tx(conn, staff.user_id, staff.role):  # who opened which customer's statement, and when
+        conn.execute("SELECT audit_write('STAFF', %s, %s, 'STATEMENT_VIEWED', 'bank_account_statements', %s, NULL, NULL, NULL, NULL)",
+                     (staff.user_id, staff.role, customer_id))
+    data = bank_statement.pdf(c, lines, bank_statement.summary(bank_statement.last_months(conn, customer_id, today)))
+    return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="statement-{customer_id}.pdf"'})
+
+
 @router.post("/enquiries/credit-check")
 def preview_credit(body: CreditPreview, staff: Staff = Depends(require_permission("enquiry.manage")), conn=Depends(get_conn),
                    lakehouse=Depends(get_lakehouse), today: date = Depends(get_today)):

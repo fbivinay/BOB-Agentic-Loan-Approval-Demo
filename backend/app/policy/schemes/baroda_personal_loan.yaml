@@ -9,7 +9,7 @@
 # `segment_overrides` replace a common value for specific segments; anything not overridden uses the common value of this scheme only.
 
 scheme: baroda_personal_loan
-version: 11
+version: 12
 title: Baroda Personal Loan (standard), demo parameters
 disclaimer: >-
   Demo parameters only. Not Bank of Baroda policy, rates or authorization structure. Synthetic data.
@@ -195,7 +195,6 @@ parameters:
   documents.required:
     value:
       - {code: APPLICATION_FORM, label: Signed loan application form, applies: [ALL], waived_if: []}
-      - {code: PHOTOGRAPH, label: Recent passport-size photograph, applies: [ALL], waived_if: []}
       - {code: PAN_CARD, label: PAN card, applies: [ALL], waived_if: [ETB_KYC_CURRENT]}
       - {code: ADDRESS_PROOF, label: "Identity and address proof (masked Aadhaar, passport or voter ID)", applies: [ALL], waived_if: [ETB_KYC_CURRENT]}
       - {code: ITR_2Y, label: Income tax returns for the last 2 years, applies: [ALL], waived_if: [], one_of: INCOME}

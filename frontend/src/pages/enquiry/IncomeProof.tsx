@@ -1,5 +1,8 @@
 import { useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, FileText, Loader2, Upload } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, FileDown, FileText, Loader2, Upload } from 'lucide-react'
+import { toast } from 'sonner'
+import { API_URL } from '@/lib/api'
+import { supabase } from '@/lib/supabase'
 import { Button } from '@/components/ui/button'
 import { selectClass } from '@/components/Field'
 import { inr } from '@/lib/format'
@@ -68,18 +71,43 @@ const monthIN = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString(
 const VERDICT = { MATCHES: ['good', 'Matches the statement'], DIFFERS: ['problem', 'Differs from the statement'], NO_INCOME: ['watch', 'No salary paid here'],
   NO_STATEMENT: ['watch', 'No statement'], NOT_DECLARED: ['neutral', 'Statement'] } as const
 
-/** The declared income against the last 6 months of this bank's statement, with each month's income credits. */
-export function IncomeCheckResult({ check }: { check: IncomeCheck }) {
+/** Opens the last 6 months of the customer's statement as a PDF (a window opened at once, so it is not blocked as a pop-up). */
+export async function openStatement(customerId: string) {
+  const w = window.open('', '_blank')
+  try {
+    const token = (await supabase.auth.getSession()).data.session?.access_token
+    const r = await fetch(`${API_URL}/enquiries/statement.pdf?customer_id=${encodeURIComponent(customerId)}`, { headers: { Authorization: `Bearer ${token}` } })
+    if (!r.ok) throw new Error((await r.json().catch(() => null))?.detail ?? `The server answered ${r.status}`)
+    const url = URL.createObjectURL(await r.blob())
+    if (w) w.location.href = url
+    else window.location.href = url
+  } catch (e) {
+    w?.close()
+    toast.error(e instanceof Error ? e.message : 'The statement could not be opened')
+  }
+}
+
+/** The declared income against the last 6 months of this bank's statement: each month's income credits or, with none, its largest credit. */
+export function IncomeCheckResult({ check, customerId }: { check: IncomeCheck; customerId?: string | null }) {
   const [tone, label] = VERDICT[check.verdict]
   return (
     <div className="space-y-2 rounded-lg border border-border px-3 py-2.5">
-      <p className="flex flex-wrap items-center gap-2 text-sm"><Pill tone={tone}>{label}</Pill><span className="text-ink-2">{check.text}</span></p>
+      <div className="flex items-start justify-between gap-3">
+        <p className="flex flex-wrap items-center gap-2 text-sm"><Pill tone={tone}>{label}</Pill><span className="text-ink-2">{check.text}</span></p>
+        {customerId && check.months > 0 && (
+          <Button size="sm" variant="outline" onClick={() => void openStatement(customerId)}><FileDown /> Statement (PDF)</Button>
+        )}
+      </div>
       {check.by_month.length > 0 && (
         <div className="grid grid-cols-6 gap-1 text-center text-xs">
           {check.by_month.map((m) => (
             <span key={m.month} className="rounded bg-muted px-1 py-1">
               <span className="block text-muted-foreground">{monthIN(m.month)}</span>
-              <span className="tabular-nums">{Number(m.income) ? inr(m.income) : '—'}</span>
+              {Number(m.income)
+                ? <span className="tabular-nums">{inr(m.income)}</span>
+                : <span className="block tabular-nums text-muted-foreground" title="No salary that month: the largest single credit">
+                    {m.largest_credit ? <>largest {inr(m.largest_credit)}</> : '—'}
+                  </span>}
             </span>
           ))}
         </div>
