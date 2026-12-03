@@ -1,4 +1,5 @@
 import { Loader2, RefreshCw } from 'lucide-react'
+import cibilLogo from '@/assets/cibil-logo.webp'
 import { Button } from '@/components/ui/button'
 import { dateIN } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -56,7 +57,10 @@ export function CreditScore({ est, onRefresh, refreshing }: { est: Indicative; o
     <div className="card space-y-3">
       <div className="flex items-start justify-between gap-3">
         <span>
-          <span className="block text-sm font-medium">CIBIL-style score</span>
+          <span className="flex items-center gap-1.5 text-sm font-medium">
+            <img src={cibilLogo} alt="CIBIL" className="h-5 w-auto" />
+            <span className="text-muted-foreground">(demo)</span>
+          </span>
           {credit && <span className="block text-xs text-muted-foreground">Last checked {dateIN(checked)}</span>}
         </span>
         {onRefresh && (
