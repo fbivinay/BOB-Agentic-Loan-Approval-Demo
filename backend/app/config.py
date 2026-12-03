@@ -3,6 +3,7 @@ deployment secrets in production). Nothing here is ever logged or returned by an
 
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,6 +26,14 @@ class Settings(BaseSettings):
 
     # Gemini Developer API (free tier)
     gemini_api_key: str = ""
+
+    @field_validator("gemini_api_key", mode="before")
+    @classmethod
+    def _bare_key(cls, v):
+        """A key pasted into a host's settings with spaces, a line break or one pair of quotes around it is rejected by the AI service
+        (HTTP 400): keep the key itself."""
+        v = str(v or "").strip()
+        return v[1:-1].strip() if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"" else v
     gemini_model: str = ""
     gemini_daily_cap: int = 200  # stop calling Gemini for the day at this many calls (free-tier guard)
 
