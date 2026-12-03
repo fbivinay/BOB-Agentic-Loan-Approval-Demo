@@ -13,6 +13,8 @@ export const INCOME_TYPES = [
   { code: 'ITR', label: 'Income tax return' },
   { code: 'SALARY_SLIP', label: 'Salary slip' },
   { code: 'BANK_STATEMENT', label: 'Bank statement' },
+  { code: 'PAN_CARD', label: 'PAN card' },
+  { code: 'AADHAAR_MASKED', label: 'Aadhaar (masked)' },
 ] as const
 export type IncomeType = (typeof INCOME_TYPES)[number]['code']
 
@@ -42,6 +44,7 @@ export function ReadingRow({ name, reading }: { name: string; reading: IncomeRea
           {reading.monthly_income && ` · ${reading.basis}`}
           {reading.emi_per_month && ` · EMIs paid ${inr(reading.emi_per_month)} a month`}
         </span>
+        {reading.problems?.map((p) => <span key={p} className="block text-xs font-medium text-problem"><AlertTriangle className="mr-1 inline size-3" />{p}</span>)}
         <span className="block text-xs text-muted-foreground">{reading.read_how} · {name}</span>
       </span>
     </li>
@@ -54,7 +57,7 @@ export function IncomePicker({ onPick, busy }: { onPick: (type: IncomeType, file
   const input = useRef<HTMLInputElement>(null)
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <select className={`${selectClass} w-56`} value={type} onChange={(e) => setType(e.target.value as IncomeType)} disabled={busy} aria-label="Kind of income proof">
+      <select className={`${selectClass} w-56`} value={type} onChange={(e) => setType(e.target.value as IncomeType)} disabled={busy} aria-label="Kind of document">
         {INCOME_TYPES.map((t) => <option key={t.code} value={t.code}>{t.label}</option>)}
       </select>
       <input ref={input} type="file" accept=".pdf,.png,.jpg,.jpeg" className="hidden"

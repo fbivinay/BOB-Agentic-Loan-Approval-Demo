@@ -35,3 +35,20 @@ def test_the_enquiry_uses_the_itr_then_slips_then_the_statement():
     assert ip.document_income(docs) == (D("61000"), "Salary slip")
     assert ip.document_income(docs + [{"doc_type": "ITR", "reading": {"monthly_income": "90000"}}]) == (D("90000"), "Income tax return")
     assert ip.document_income([{"doc_type": "ITR", "reading": {"not_read": "budget"}}]) == (None, None)
+
+
+def test_identity_document_problems():
+    customer = {"full_name": "Akash Maroli", "date_of_birth": "2001-08-26", "pan": "SYNP1694666M"}
+    s = ip.summarise("PAN_CARD", {"name": "AKSH MAROLI", "dob": "2001-08-26", "pan": "SYNP1694666M"}, customer)
+    assert s["name_matches"] is False and len(s["problems"]) == 1 and "AKSH MAROLI" in s["problems"][0]
+    s = ip.summarise("AADHAAR_MASKED", {"name": "Akash Maroli", "dob": "2001-09-02"}, customer)
+    assert s["problems"] == ["Date of birth on the document is 2001-09-02, the customer's is 2001-08-26"]
+    assert ip.summarise("PAN_CARD", {"name": "Akash Maroli", "dob": "2001-08-26", "pan": "SYNP1694666M"}, customer)["problems"] == []
+    assert "PAN on the document" in ip.summarise("ITR", {"name": "Akash Maroli", "pan": "SYNP1694667M"}, customer)["problems"][0]
+
+
+def test_cross_check_slips_against_statement():
+    doc = lambda t, v: {"doc_type": t, "reading": {"monthly_income": v}}  # noqa: E731
+    assert ip.cross_check([doc("SALARY_SLIP", "67500"), doc("BANK_STATEMENT", "50000")])[0].endswith("35% higher")
+    assert ip.cross_check([doc("SALARY_SLIP", "51000"), doc("BANK_STATEMENT", "50000")]) == []
+    assert ip.cross_check([doc("SALARY_SLIP", "67500")]) == []

@@ -11,8 +11,11 @@ from decimal import Decimal, InvalidOperation
 
 from app import docproc
 
-LABEL = {"ITR": "Income tax return", "SALARY_SLIP": "Salary slip", "BANK_STATEMENT": "Bank statement"}
-REQUIREMENT = {"ITR": "ITR_2Y", "SALARY_SLIP": "SALARY_SLIPS_3M", "BANK_STATEMENT": "BANK_STATEMENT_6M"}  # where it goes in the application
+LABEL = {"ITR": "Income tax return", "SALARY_SLIP": "Salary slip", "BANK_STATEMENT": "Bank statement", "PAN_CARD": "PAN card",
+         "AADHAAR_MASKED": "Aadhaar (masked)"}
+REQUIREMENT = {"ITR": "ITR_2Y", "SALARY_SLIP": "SALARY_SLIPS_3M", "BANK_STATEMENT": "BANK_STATEMENT_6M", "PAN_CARD": "PAN_CARD",
+               "AADHAAR_MASKED": "ADDRESS_PROOF"}  # where it goes in the application
+MISMATCH_PERCENT = 15  # salary slips and the bank statement's credits further apart than this: the income is flagged
 
 
 class NotRead(Exception):
@@ -72,8 +75,27 @@ def fields_of(conn, deps, doc_type: str, data: bytes, mime: str) -> tuple[dict, 
         raise NotRead(f"the AI could not read it right now ({type(e).__name__} {getattr(e, 'code', '') or ''} {getattr(e, 'status', '') or ''}, model {deps.model})".replace(" ,", ",")) from None
 
 
-def summarise(doc_type: str, f: dict, applicant_name: str) -> dict:
-    """The main information: whose document, which period, and the monthly income it shows."""
+def problems(f: dict, applicant: dict, name: str | None) -> list[str]:
+    """What on the document differs from the customer's record: the name, the date of birth, the PAN."""
+    out = []
+    if name and name_matches(name, applicant["full_name"]) is False:
+        out.append(f"Name on the document is \"{name}\", the customer is \"{applicant['full_name']}\"")
+    dob = f.get("dob")
+    if dob and applicant.get("date_of_birth") and str(dob) != str(applicant["date_of_birth"]):
+        out.append(f"Date of birth on the document is {dob}, the customer's is {applicant['date_of_birth']}")
+    pan = (f.get("pan") or "").upper()
+    if pan and applicant.get("pan") and pan != applicant["pan"].upper():
+        out.append(f"PAN on the document is {pan}, the customer's is {applicant['pan'].upper()}")
+    return out
+
+
+def summarise(doc_type: str, f: dict, applicant: dict | str) -> dict:
+    """The main information: whose document, which period, the monthly income it shows, and what differs from the customer's record."""
+    applicant = {"full_name": applicant} if isinstance(applicant, str) else applicant
+    if doc_type in ("PAN_CARD", "AADHAAR_MASKED"):
+        name = f.get("name")
+        return {"kind": LABEL[doc_type], "name": name, "name_matches": name_matches(name, applicant["full_name"]), "issuer": None, "period": None,
+                "monthly_income": None, **{k: f[k] for k in ("dob", "pan") if f.get(k)}, "problems": problems(f, applicant, name)}
     if doc_type == "SALARY_SLIP":
         name, issuer, period, monthly, basis = f.get("employee_name"), f.get("employer"), f.get("month"), _num(f.get("net")), "net pay"
         extra = {"gross": f.get("gross"), "deductions": f.get("deductions")}
@@ -87,8 +109,24 @@ def summarise(doc_type: str, f: dict, applicant_name: str) -> dict:
         name, issuer, period, basis = f.get("account_holder"), f.get("institution"), f.get("period"), "income credits per month"
         monthly = (total / months).quantize(Decimal("1")) if total and months else None
         extra = {"emi_per_month": str((emis / months).quantize(Decimal("1"))) if emis is not None and months else None, "months": months}
-    return {"kind": LABEL[doc_type], "name": name, "name_matches": name_matches(name, applicant_name), "issuer": issuer, "period": period,
-            "monthly_income": str(monthly) if monthly is not None else None, "basis": basis, **{k: v for k, v in extra.items() if v is not None}}
+    return {"kind": LABEL[doc_type], "name": name, "name_matches": name_matches(name, applicant["full_name"]), "issuer": issuer, "period": period,
+            "monthly_income": str(monthly) if monthly is not None else None, "basis": basis, **{k: v for k, v in extra.items() if v is not None},
+            "problems": problems(f, applicant, name)}
+
+
+def cross_check(docs: list[dict]) -> list[str]:
+    """Problems across documents: salary slips (net pay) against the bank statement's income credits, which should agree."""
+    def avg(kind):
+        v = [Decimal(d["reading"]["monthly_income"]) for d in docs if d["doc_type"] == kind and (d.get("reading") or {}).get("monthly_income")]
+        return sum(v) / len(v) if v else None
+    slips, statement = avg("SALARY_SLIP"), avg("BANK_STATEMENT")
+    if not slips or not statement:
+        return []
+    diff = (slips - statement) * 100 / statement
+    if abs(diff) <= MISMATCH_PERCENT:
+        return []
+    return [f"Salary slips show {slips:,.0f} a month, the bank statement's credits {statement:,.0f}: "
+            f"{abs(diff):.0f}% {'higher' if diff > 0 else 'lower'}"]
 
 
 def document_income(docs: list[dict]) -> tuple[Decimal | None, str | None]:

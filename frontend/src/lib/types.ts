@@ -8,7 +8,7 @@ export type IncomeCheck = { verdict: 'MATCHES' | 'DIFFERS' | 'NO_INCOME' | 'NO_S
   by_month: { month: string; income: string; credits: number; largest_credit: string | null; total_credits: string | null }[] }
 // What the AI read from an income document at the enquiry (unverified until the application)
 export type IncomeReading = { kind: string; name?: string | null; name_matches?: boolean | null; issuer?: string | null; period?: string | null
-  monthly_income?: string | null; basis?: string; emi_per_month?: string; read_how?: string; not_read?: string }
+  monthly_income?: string | null; basis?: string; emi_per_month?: string; read_how?: string; not_read?: string; problems?: string[]; dob?: string; pan?: string }
 
 export type Indicative = {
   disclaimer: string
@@ -59,6 +59,7 @@ export type Enquiry = {
   documents: Indicative['documents']
   converted_application_id: string | null
   income_documents: { id: string; doc_type: string; original_name: string; uploaded_at: string; reading: IncomeReading | null; carried: boolean }[]
+  document_problems?: string[]
   created_at: string
   updated_at: string
 }

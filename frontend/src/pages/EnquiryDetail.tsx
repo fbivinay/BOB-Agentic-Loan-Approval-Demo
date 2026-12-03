@@ -119,17 +119,23 @@ function Detail() {
       } : undefined} />
 
       <section className="card space-y-3">
-        <h2 className="section-head">Income proof</h2>
+        <h2 className="section-head">Income proof and ID</h2>
+        {!!e.document_problems?.length && (
+          <Banner tone="problem">
+            <span className="font-medium">The documents show {e.document_problems.length === 1 ? 'a problem' : `${e.document_problems.length} problems`}:</span>
+            <ul className="mt-1 list-disc pl-5">{e.document_problems.map((p) => <li key={p}>{p}</li>)}</ul>
+          </Banner>
+        )}
         {e.indicative.income_check && <IncomeCheckResult check={e.indicative.income_check} customerId={e.applicant.customer_id} />}
         {e.income_documents.length > 0
           ? <ul className="divide-y divide-line">{e.income_documents.map((d) => <ReadingRow key={d.id} name={d.original_name} reading={d.reading} />)}</ul>
-          : <p className="text-sm text-muted-foreground">No income proof uploaded yet.</p>}
+          : <p className="text-sm text-muted-foreground">No documents uploaded yet.</p>}
         {uploading && <AiReviewing label="the income proof" />}
         {editable && (
           <IncomePicker busy={uploading} onPick={async (type: IncomeType, file: File) => {
             setUploading(true)
             await run(() => api(`/enquiries/${e.id}/documents?doc_type=${type}&file_name=${encodeURIComponent(file.name)}`, { method: 'PUT', file }),
-              { ok: 'Income proof read', onDone: reload })
+              { ok: 'Document read', onDone: reload })
             setUploading(false)
           }} />
         )}

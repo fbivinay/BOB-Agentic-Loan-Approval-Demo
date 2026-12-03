@@ -231,6 +231,9 @@ def view(row: dict) -> dict:
             "converted_application_id": str(row["converted_application_id"]) if row["converted_application_id"] else None,
             "income_documents": [{"id": str(d["id"]), "doc_type": d["doc_type"], "original_name": d["original_name"], "uploaded_at": d["uploaded_at"].isoformat(),
                                   "reading": d["reading"], "carried": d["carried_to_document_id"] is not None} for d in row.get("income_documents", [])],
+            # every problem the documents show, in one list: each document's own (name, date of birth, PAN) and the income across them
+            "document_problems": [f"{(d['reading'] or {}).get('kind', d['doc_type'])}: {p}" for d in row.get("income_documents", [])
+                                  for p in (d["reading"] or {}).get("problems", [])] + income_proof.cross_check(row.get("income_documents", [])),
             "created_at": row["created_at"].isoformat(), "updated_at": row["updated_at"].isoformat()}
 
 
@@ -497,7 +500,7 @@ def recheck_credit(enquiry_id: UUID, body: Recheck, staff: Staff = Depends(requi
 
 
 @router.put("/enquiries/{enquiry_id}/documents", status_code=201)
-async def upload_income_proof(enquiry_id: UUID, request: Request, doc_type: Literal["ITR", "SALARY_SLIP", "BANK_STATEMENT"],
+async def upload_income_proof(enquiry_id: UUID, request: Request, doc_type: Literal["ITR", "SALARY_SLIP", "BANK_STATEMENT", "PAN_CARD", "AADHAAR_MASKED"],
                               file_name: str = Query(min_length=1, max_length=200), staff: Staff = Depends(require_permission("enquiry.manage")),
                               conn=Depends(get_conn), storage=Depends(get_storage), deps=Depends(jobs.get_job_deps), today: date = Depends(get_today)):
     """Income proof (section 4): stored, read by the AI for its main figures, and those figures used for the enquiry's estimate. The raw
@@ -537,7 +540,7 @@ def save_income_proof(conn, storage, deps, staff: Staff, enquiry_id: UUID, doc_t
     mime, ext = kind
     try:
         fields, how = income_proof.fields_of(conn, deps, doc_type, data, mime)
-        reading = income_proof.summarise(doc_type, fields, row["full_name"]) | {"read_how": how}
+        reading = income_proof.summarise(doc_type, fields, row) | {"read_how": how}
     except income_proof.NotRead as e:
         reading = {"kind": income_proof.LABEL[doc_type], "not_read": str(e)}
     doc_id = uuid4()

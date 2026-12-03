@@ -71,7 +71,7 @@ function NewEnquiry() {
   // income proof chosen in section 4: uploaded and read by the AI right after the draft is saved
   const [proofs, setProofs] = useState<{ type: IncomeType; file: File }[]>([])
   const [progress, setProgress] = useState<string | null>(null)
-  const REQ: Record<IncomeType, string> = { ITR: 'ITR_2Y', SALARY_SLIP: 'SALARY_SLIPS_3M', BANK_STATEMENT: 'BANK_STATEMENT_6M' }
+  const REQ: Record<IncomeType, string> = { ITR: 'ITR_2Y', SALARY_SLIP: 'SALARY_SLIPS_3M', BANK_STATEMENT: 'BANK_STATEMENT_6M', PAN_CARD: 'PAN_CARD', AADHAAR_MASKED: 'ADDRESS_PROOF' }
   const pick = (type: IncomeType, file: File) => {
     const why = checkUpload(file, REQ[type])
     if (why) return setProblem(why)
@@ -149,7 +149,7 @@ function NewEnquiry() {
       const e = await api<Enquiry>('/enquiries', { body })
       toast.success(`Enquiry ${e.reference} saved as a draft`)
       for (const [n, p] of proofs.entries()) {  // one at a time: each is read by the AI before the next
-        setProgress(`Reading income proof ${n + 1} of ${proofs.length} with AI…`)
+        setProgress(`Reading document ${n + 1} of ${proofs.length} with AI…`)
         try {
           await api(`/enquiries/${e.id}/documents?doc_type=${p.type}&file_name=${encodeURIComponent(p.file.name)}`, { method: 'PUT', file: p.file })
         } catch (err) {
@@ -270,8 +270,8 @@ function NewEnquiry() {
       </section>
 
       <section className="card space-y-4">
-        <h2 className="section-head">4. Income proof</h2>
-        <p className="text-sm text-muted-foreground">Income tax returns for the last 2 years, or salary slips and the bank statement of the salary account. The AI reads each one when you save.</p>
+        <h2 className="section-head">4. Income proof and ID</h2>
+        <p className="text-sm text-muted-foreground">Income tax returns for the last 2 years, or salary slips and the bank statement of the salary account; add the PAN card and Aadhaar to check the name, date of birth and PAN early. The AI reads each one when you save.</p>
         <DocumentFields value={loan} onChange={setLoan} existingCustomer={mode === 'existing'} customerId={customer?.customer_id} disabled={busy} />
         {proofs.length > 0 && (
           <ul className="divide-y divide-line rounded-lg border border-border">
