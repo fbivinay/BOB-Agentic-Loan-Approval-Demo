@@ -14,7 +14,7 @@ import { checkApplicant, checkLoan, type ApplicantInput } from '@/lib/enquiryFor
 import { EMPLOYMENT } from '@/lib/documents'
 import type { CustomerHit, Enquiry, Indicative } from '@/lib/types'
 import { CreditScore } from '@/pages/enquiry/CreditScore'
-import { AiReviewing, INCOME_TYPES, IncomePicker, type IncomeType } from '@/pages/enquiry/IncomeProof'
+import { AiReviewing, INCOME_TYPES, IncomePicker, isId, type IncomeType } from '@/pages/enquiry/IncomeProof'
 import { checkUpload } from '@/lib/upload'
 import { DocumentFields, emptyLoan, LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
 
@@ -72,6 +72,18 @@ function NewEnquiry() {
   const [proofs, setProofs] = useState<{ type: IncomeType; file: File }[]>([])
   const [progress, setProgress] = useState<string | null>(null)
   const REQ: Record<IncomeType, string> = { ITR: 'ITR_2Y', SALARY_SLIP: 'SALARY_SLIPS_3M', BANK_STATEMENT: 'BANK_STATEMENT_6M', PAN_CARD: 'PAN_CARD', AADHAAR_MASKED: 'ADDRESS_PROOF' }
+  // the files chosen in one section (ID proof, or income proof), each removable before saving
+  const staged = (id: boolean) => proofs.some((p) => isId(p.type) === id) && (
+    <ul className="divide-y divide-line rounded-lg border border-border">
+      {proofs.map((p, i) => isId(p.type) === id && (
+        <li key={`${p.file.name}-${i}`} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+          <span className="flex items-center gap-2"><FileText className="size-4 text-brand" />
+            {INCOME_TYPES.find((t) => t.code === p.type)!.label} <span className="text-muted-foreground">· {p.file.name}</span></span>
+          <Button variant="ghost" size="icon-sm" aria-label="Remove" disabled={busy} onClick={() => setProofs(proofs.filter((_, j) => j !== i))}><X /></Button>
+        </li>
+      ))}
+    </ul>
+  )
   const pick = (type: IncomeType, file: File) => {
     const why = checkUpload(file, REQ[type])
     if (why) return setProblem(why)
@@ -270,23 +282,20 @@ function NewEnquiry() {
       </section>
 
       <section className="card space-y-4">
-        <h2 className="section-head">4. Income proof and ID</h2>
-        <p className="text-sm text-muted-foreground">Income tax returns for the last 2 years, or salary slips and the bank statement of the salary account; add the PAN card and Aadhaar to check the name, date of birth and PAN early. The AI reads each one when you save.</p>
+        <h2 className="section-head">4. Income proof</h2>
+        <p className="text-sm text-muted-foreground">Income tax returns for the last 2 years, or salary slips and the bank statement of the salary account. The AI reads each one when you save.</p>
         <DocumentFields value={loan} onChange={setLoan} existingCustomer={mode === 'existing'} customerId={customer?.customer_id} disabled={busy} />
-        {proofs.length > 0 && (
-          <ul className="divide-y divide-line rounded-lg border border-border">
-            {proofs.map((p, i) => (
-              <li key={`${p.file.name}-${i}`} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
-                <span className="flex items-center gap-2"><FileText className="size-4 text-brand" />
-                  {INCOME_TYPES.find((t) => t.code === p.type)!.label} <span className="text-muted-foreground">· {p.file.name}</span></span>
-                <Button variant="ghost" size="icon-sm" aria-label="Remove" disabled={busy} onClick={() => setProofs(proofs.filter((_, j) => j !== i))}><X /></Button>
-              </li>
-            ))}
-          </ul>
-        )}
-        {progress && <AiReviewing key={progress} label={progress.replace('Reading ', '').replace(' with AI…', '')} />}
+        {staged(false)}
         <IncomePicker onPick={pick} busy={busy} />
       </section>
+
+      <section className="card space-y-4">
+        <h2 className="section-head">5. ID proof</h2>
+        <p className="text-sm text-muted-foreground">PAN card and masked Aadhaar. The AI checks the name, date of birth and PAN on them against the customer's details.</p>
+        {staged(true)}
+        <IncomePicker id onPick={pick} busy={busy} />
+      </section>
+      {progress && <AiReviewing key={progress} label={progress.replace('Reading ', '').replace(' with AI…', '')} />}
 
       {problem && <Banner tone="problem">{problem}</Banner>}
       <div className="flex justify-end gap-2">

@@ -17,6 +17,8 @@ export const INCOME_TYPES = [
   { code: 'AADHAAR_MASKED', label: 'Aadhaar (masked)' },
 ] as const
 export type IncomeType = (typeof INCOME_TYPES)[number]['code']
+/** PAN card and Aadhaar: the ID proof section; the rest is income proof. */
+export const isId = (code: string) => code === 'PAN_CARD' || code === 'AADHAAR_MASKED'
 
 /** What the AI read from one income document: just the main information. */
 export function ReadingRow({ name, reading }: { name: string; reading: IncomeReading | null }) {
@@ -51,14 +53,15 @@ export function ReadingRow({ name, reading }: { name: string; reading: IncomeRea
   )
 }
 
-/** Choose the kind of income document and the file. */
-export function IncomePicker({ onPick, busy }: { onPick: (type: IncomeType, file: File) => void; busy?: boolean }) {
-  const [type, setType] = useState<IncomeType>('SALARY_SLIP')
+/** Choose the kind of document (income proof, or ID proof with `id`) and the file. */
+export function IncomePicker({ onPick, busy, id }: { onPick: (type: IncomeType, file: File) => void; busy?: boolean; id?: boolean }) {
+  const kinds = INCOME_TYPES.filter((t) => isId(t.code) === !!id)
+  const [type, setType] = useState<IncomeType>(id ? 'PAN_CARD' : 'SALARY_SLIP')
   const input = useRef<HTMLInputElement>(null)
   return (
     <div className="flex flex-wrap items-center gap-2">
       <select className={`${selectClass} w-56`} value={type} onChange={(e) => setType(e.target.value as IncomeType)} disabled={busy} aria-label="Kind of document">
-        {INCOME_TYPES.map((t) => <option key={t.code} value={t.code}>{t.label}</option>)}
+        {kinds.map((t) => <option key={t.code} value={t.code}>{t.label}</option>)}
       </select>
       <input ref={input} type="file" accept=".pdf,.png,.jpg,.jpeg" className="hidden"
         onChange={(e) => { const f = e.target.files?.[0]; if (f) onPick(type, f); e.target.value = '' }} />
