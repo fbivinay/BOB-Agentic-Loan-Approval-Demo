@@ -68,7 +68,8 @@ def fields_of(conn, deps, doc_type: str, data: bytes, mime: str) -> tuple[dict, 
     except NotRead:
         raise
     except Exception as e:  # noqa: BLE001  the AI service failed: the file is still kept, and read again in the application
-        raise NotRead(f"the AI could not read it right now ({type(e).__name__})") from None
+        # the response code and the model (never the key or the message body): enough to tell a bad key (400/403) from an unknown model (404)
+        raise NotRead(f"the AI could not read it right now ({type(e).__name__} {getattr(e, 'code', '') or ''}, model {deps.model})".replace(" ,", ",")) from None
 
 
 def summarise(doc_type: str, f: dict, applicant_name: str) -> dict:

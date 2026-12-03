@@ -25,6 +25,7 @@ from app.storage import MAX_BYTES, get_storage, sniff
 from app.policy import indicative, ruleset
 
 router = APIRouter(tags=["enquiries"])
+PAN_LOOKUPS_PER_DAY = 100  # per member of staff: enough for a branch's day, not for harvesting the records
 MAX_INCOME_DOCUMENTS = 12  # ITRs for 2 years, slips for 3 months, statements: room for all, not for a flood
 EXTENSIONS_OF = {"pdf": {"pdf"}, "png": {"png"}, "jpg": {"jpg", "jpeg"}}  # a file name must match what its bytes are
 SCHEME = "baroda_personal_loan"
@@ -251,9 +252,13 @@ def search_customers(q: str = Query(min_length=3, max_length=60), staff: Staff =
 
 @router.get("/customers/pan")
 def pan_lookup(pan: str = Query(pattern=r"^(SYNP\d{7}[A-Z]|[A-Z]{5}\d{4}[A-Z])$"), staff: Staff = Depends(require_permission("enquiry.manage")),
-               lakehouse=Depends(get_lakehouse)):
+               lakehouse=Depends(get_lakehouse), conn=Depends(get_conn)):
     """A new applicant's details from the PAN records (as a PAN verification and the credit records would give them), to fill the form.
-    Someone who already banks here is found by customer ID instead."""
+    Someone who already banks here is found by customer ID instead. Every lookup is audited, and each member of staff has a daily limit."""
+    with staff_tx(conn, staff.user_id, staff.role):
+        if not conn.execute("SELECT take_budget(%s, %s) AS ok", (f"pan_lookup:staff:{staff.user_id}", PAN_LOOKUPS_PER_DAY)).fetchone()["ok"]:
+            raise HTTPException(429, f"The daily limit of {PAN_LOOKUPS_PER_DAY} PAN lookups has been reached; enter the details by hand")
+        conn.execute("SELECT audit_write('STAFF', %s, %s, 'PAN_LOOKUP', 'applicants', %s, NULL, NULL, NULL, NULL)", (staff.user_id, staff.role, pan))
     try:
         r = lakehouse.credit_record(pan=pan)
     except Exception as e:  # noqa: BLE001
