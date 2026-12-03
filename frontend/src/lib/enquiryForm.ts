@@ -16,6 +16,9 @@ export function checkLoan(v: LoanInput): string | null {
 }
 
 export function checkApplicant(a: ApplicantInput, today: string): string | null {
+  // the PAN comes first: the credit check is the first step of an enquiry
+  if (!a.pan) return 'Enter the PAN: the credit score is checked with it.'
+  if (!/^(SYNP\d{7}[A-Z]|[A-Z]{5}\d{4}[A-Z])$/.test(a.pan)) return 'PAN: 5 letters, 4 digits and a letter (or SYNP, 7 digits and a letter).'
   const name = a.full_name.trim()
   if (name.length < 2) return 'Name: enter the applicant\'s full name.'
   if (!/^[A-Za-z][A-Za-z .'-]+$/.test(name)) return 'Name: letters, spaces, dots, apostrophes and hyphens only.'
@@ -23,7 +26,6 @@ export function checkApplicant(a: ApplicantInput, today: string): string | null 
   if (a.date_of_birth >= today) return 'Date of birth must be in the past.'
   if (!/^[6-9]\d{9}$/.test(a.mobile)) return 'Mobile: 10 digits starting with 6, 7, 8 or 9.'
   if (a.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(a.email)) return 'Email: enter a valid address, or leave it empty.'
-  if (a.pan && !/^SYNP\d{7}[A-Z]$/.test(a.pan)) return 'PAN: SYNP followed by 7 digits and a letter.'
   if (!a.employment_type) return 'Choose the employment type.'
   if (!(Number(a.declared_net_income) > 0)) return 'Enter the declared monthly net income.'
   return null

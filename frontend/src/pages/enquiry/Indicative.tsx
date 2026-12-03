@@ -1,11 +1,12 @@
 import { CheckCircle2, CircleDashed, MinusCircle } from 'lucide-react'
 import { Figure, FiguresPanel } from '@/components/Figure'
 import { inr, months } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import type { Indicative as Est } from '@/lib/types'
 import { CreditScore } from '@/pages/enquiry/CreditScore'
 
 /** The indicative check: never a decision. The formal assessment decides. */
-export function Indicative({ est }: { est: Est }) {
+export function Indicative({ est, onRefreshCredit, refreshingCredit }: { est: Est; onRefreshCredit?: () => void; refreshingCredit?: boolean }) {
   const req = est.indicative_for_request
   const has = (code: string) => est.documents.available.some((a) => a.code === code)
   const [lo, hi] = est.rate_range_percent
@@ -26,8 +27,9 @@ export function Indicative({ est }: { est: Est }) {
           {est.notes.map((n) => <li key={n}>{n}</li>)}
         </ul>
       )}
-      <div className="grid grid-cols-2 gap-4">
-        <CreditScore est={est} />
+      {/* enquiries saved before the credit check (no `credit` at all) show no score box; a new-to-bank one without a PAN says why */}
+      <div className={cn('grid gap-4', est.credit !== undefined && 'grid-cols-2')}>
+        {est.credit !== undefined && <CreditScore est={est} onRefresh={onRefreshCredit} refreshing={refreshingCredit} />}
         <div className="card space-y-2">
           <p className="text-sm font-medium">Documents</p>
           <ul className="space-y-1.5 text-xs">

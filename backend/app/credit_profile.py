@@ -6,7 +6,9 @@
 * A synthetic bank customer's profile is a snapshot of their synthetic bureau record (lh_gold.customer_360), so it agrees with the rest of
   the dataset. Any other PAN (for example a real one used to test the app) gets a simulated profile generated deterministically from the PAN
   and the month: never random per call.
-* A new profile is generated only when the month changes. Every value carries the DEMO / SIMULATED label; none of it is a bureau score.
+* A new profile is generated only when the month changes, and it starts from last month's: the score moves by a few points at most
+  (MONTHLY_MOVE either way, as real scores drift month to month), the history and accounts stay as they were. Only a PAN seen for the
+  first time gets a profile of its own. Every value carries the DEMO / SIMULATED label; none of it is a bureau score.
 """
 
 import calendar
@@ -39,6 +41,21 @@ def simulate(pan: str, start: date) -> dict:
             "total_monthly_obligations": r.choice([0, 0, 2500, 4200, 6800, 9500, 12500]) if lines > 1 else 0}
 
 
+MONTHLY_MOVE = 15  # most a score moves from one month to the next, either way
+SCORE_RANGE = (300, 900)
+
+
+def drift(prev: dict, pan: str, start: date) -> dict:
+    """This month's profile from last month's: the score moves a little, everything else stays. The same PAN and month always give the
+    same result. A profile without a score (no credit history) stays without one."""
+    out = dict(prev)
+    if prev.get("bureau_score") is not None:
+        r = random.Random(int(hashlib.sha256(f"{pan.upper()}|{start:%Y-%m}|move".encode()).hexdigest(), 16))
+        move = round(r.triangular(-MONTHLY_MOVE, MONTHLY_MOVE, 0))  # small moves are the most common
+        out["bureau_score"] = max(SCORE_RANGE[0], min(SCORE_RANGE[1], int(prev["bureau_score"]) + move))
+    return out
+
+
 def from_bureau(credit: dict) -> dict:
     return {k: credit.get(k) for k in FIELDS}
 
@@ -47,12 +64,19 @@ def get_or_create(conn, pan: str, today: date, bureau: dict | None = None) -> di
     """The PAN's profile for this month, created on first use. `bureau` is the synthetic bureau record when the PAN belongs to a synthetic customer."""
     pan = pan.upper()
     start, end = period(today)
-    found = bureau is not None and bureau.get("bureau_history_status") is not None
-    profile = from_bureau(bureau) if found else simulate(pan, start)
+    this_month = conn.execute("SELECT * FROM simulated_credit_profiles WHERE pan = %s AND period_start = %s", (pan, start)).fetchone()
+    if this_month is not None:  # the same all month, however often it is asked for
+        return view(this_month)
+    last = conn.execute("SELECT * FROM simulated_credit_profiles WHERE pan = %s AND period_start < %s ORDER BY period_start DESC LIMIT 1",
+                        (pan, start)).fetchone()
+    if last is not None:  # a new month: last month's profile, moved a little
+        profile, source = drift(last["profile"], pan, start), last["source"]
+    else:
+        found = bureau is not None and bureau.get("bureau_history_status") is not None
+        profile, source = (from_bureau(bureau) if found else simulate(pan, start)), "SYNTHETIC_BUREAU" if found else "SIMULATED"
     conn.execute("INSERT INTO simulated_credit_profiles (pan, period_start, valid_until, source, score, history_status, profile, label) "
                  "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (pan, period_start) DO NOTHING",
-                 (pan, start, end, "SYNTHETIC_BUREAU" if found else "SIMULATED", profile["bureau_score"], profile["bureau_history_status"],
-                  json.dumps(profile, default=str), LABEL))
+                 (pan, start, end, source, profile["bureau_score"], profile["bureau_history_status"], json.dumps(profile, default=str), LABEL))
     return view(conn.execute("SELECT * FROM simulated_credit_profiles WHERE pan = %s AND period_start = %s", (pan, start)).fetchone())
 
 

@@ -71,7 +71,7 @@ function NewEnquiry() {
       if (loan.income) body.declared_net_income = loan.income
     } else {
       body.applicant = {
-        full_name: person.full_name.trim(), date_of_birth: person.date_of_birth, mobile: person.mobile, email: person.email || null, pan: person.pan || null,
+        full_name: person.full_name.trim(), date_of_birth: person.date_of_birth, mobile: person.mobile, email: person.email || null, pan: person.pan,
         gender: person.gender || null, residency_status: person.residency_status, employment_type: person.employment_type, declared_net_income: person.declared_net_income,
       }
     }
@@ -141,6 +141,9 @@ function NewEnquiry() {
           )
         ) : (
           <div className="grid grid-cols-3 gap-4">
+            <Field label="PAN" htmlFor="pan">
+              <Input id="pan" value={person.pan} onChange={(e) => setPerson({ ...person, pan: e.target.value.toUpperCase() })} placeholder="SYNP1234567A" />
+            </Field>
             <Field label="Full name" htmlFor="full_name"><Input id="full_name" value={person.full_name} onChange={setP('full_name')} /></Field>
             <Field label="Date of birth" htmlFor="dob"><Input id="dob" type="date" max={todayIST()} value={person.date_of_birth} onChange={setP('date_of_birth')} /></Field>
             <Field label="Gender (optional)" htmlFor="gender">
@@ -150,9 +153,6 @@ function NewEnquiry() {
             </Field>
             <Field label="Mobile" htmlFor="mobile"><Input id="mobile" inputMode="numeric" maxLength={10} value={person.mobile} onChange={setP('mobile')} placeholder="98765 01234" /></Field>
             <Field label="Email (optional)" htmlFor="email"><Input id="email" type="email" value={person.email} onChange={setP('email')} /></Field>
-            <Field label="PAN (optional)" htmlFor="pan">
-              <Input id="pan" value={person.pan} onChange={(e) => setPerson({ ...person, pan: e.target.value.toUpperCase() })} placeholder="SYNP1234567A" />
-            </Field>
             <Field label="Residency" htmlFor="residency">
               <select id="residency" className={selectClass} value={person.residency_status} onChange={setP('residency_status')}>
                 <option value="RESIDENT">Resident</option><option value="NRI">Non-resident (NRI)</option>

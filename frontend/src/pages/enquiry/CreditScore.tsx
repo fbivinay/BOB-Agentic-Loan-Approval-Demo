@@ -1,3 +1,6 @@
+import { Loader2, RefreshCw } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { dateIN } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { Indicative } from '@/lib/types'
 
@@ -42,21 +45,32 @@ function Dial({ score }: { score: number | null }) {
 }
 
 /** The credit score on a 0 to 900 dial, and beside it what each score band pays. -1: checked, and the customer has no score. */
-export function CreditScore({ est }: { est: Indicative }) {
+export function CreditScore({ est, onRefresh, refreshing }: { est: Indicative; onRefresh?: () => void; refreshing?: boolean }) {
   const credit = est.credit ?? null
   const score = credit ? credit.score : null
+  const checked = credit?.checked_on ?? est.as_of  // enquiries checked before the date was kept were checked on the day they were worked out
   const rows = est.rate_table ?? []
   const current = (r: (typeof rows)[number]) =>
     score !== null && (score === -1 ? r.min === -1 : r.min !== -1 && score >= r.min && (r.max === null || score <= r.max))
   return (
     <div className="card space-y-3">
-      <p className="text-sm font-medium">Credit score</p>
+      <div className="flex items-start justify-between gap-3">
+        <span>
+          <span className="block text-sm font-medium">Credit score</span>
+          {credit && <span className="block text-xs text-muted-foreground">Last checked {dateIN(checked)}</span>}
+        </span>
+        {onRefresh && (
+          <Button size="sm" variant="outline" onClick={onRefresh} disabled={refreshing}>
+            {refreshing ? <Loader2 className="animate-spin" /> : <RefreshCw />} Refresh
+          </Button>
+        )}
+      </div>
       <div className="flex items-center gap-5">
         <div className="flex shrink-0 flex-col items-center">
           <Dial score={score} />
           <span className={cn('-mt-6 text-3xl font-semibold tabular-nums', score === null && 'text-muted-foreground')}>{score ?? '—'}</span>
           <span className="text-xs text-muted-foreground">
-            {score === null ? 'Not checked: needs the customer\'s PAN' : score === -1 ? 'No credit score' : `out of ${MAX}`}
+            {score === null ? 'Could not be checked: the PAN does not match the credit records' : score === -1 ? 'No credit score' : `out of ${MAX}`}
           </span>
         </div>
         {rows.length > 0 && (

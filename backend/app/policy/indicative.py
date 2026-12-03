@@ -216,7 +216,8 @@ def estimate(rs: RuleSet, i: EnquiryInput) -> dict:
         "rate_range_percent": [f"{lo / 100:.2f}", f"{hi / 100:.2f}"], "rate_basis": basis,
         # the credit check: score -1 means checked and no score; None means not checked (no PAN)
         "credit": None if i.credit is None else {"score": -1 if score is None else score, "history_status": i.credit.get("history_status"),
-                                                 "source": i.credit.get("source"), "checked_for": i.credit.get("period_start")},
+                                                 "source": i.credit.get("source"), "checked_for": i.credit.get("period_start"),
+                                                 "checked_on": i.credit.get("checked_on")},
         "rate_table": rate_table(rs, i), "foir_limit_percent": foir,
         "tenure_options_months": options, "max_tenure_months": max(allowed) if allowed else None,
         "indicative_max_amount": str(best), "indicative_by_tenure": {str(t): str(a) for t, a in by_tenure.items()},

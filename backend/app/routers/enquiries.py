@@ -36,7 +36,8 @@ class NewApplicant(BaseModel):
     gender: Literal["M", "F", "O"] | None = None
     mobile: str = Field(pattern=r"^[6-9]\d{9}$")
     email: str | None = Field(default=None, max_length=200, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-    pan: str | None = Field(default=None, pattern=r"^(SYNP\d{7}[A-Z]|[A-Z]{5}\d{4}[A-Z])$", description="the synthetic SYNP form, or a real PAN when testing with genuine documents")
+    pan: str = Field(pattern=r"^(SYNP\d{7}[A-Z]|[A-Z]{5}\d{4}[A-Z])$",
+                     description="required: the credit check is the first step of an enquiry. The synthetic SYNP form, or a real PAN when testing")
     residency_status: Literal["RESIDENT", "NRI"] = "RESIDENT"
     employment_type: EMPLOYMENT
     declared_net_income: Decimal = Field(gt=0, le=Decimal("100000000"), max_digits=12, decimal_places=2)
@@ -74,6 +75,10 @@ class EnquiryUpdate(BaseModel):
 class Convert(BaseModel):
     expected_version: int
     confirm: Literal[True]
+
+
+class Recheck(BaseModel):
+    expected_version: int
 
 
 class Close(BaseModel):
@@ -115,13 +120,24 @@ def credit_check(conn, lakehouse, today: date, *, customer_id: str | None = None
         p = credit_profile.get_or_create(conn, pan, today, record)
     except Exception:  # noqa: BLE001  the lakehouse or bureau stand-in is unreachable: the enquiry goes on without a score
         return None
-    return {"score": p["score"], "history_status": p["history_status"], "source": p["source"], "period_start": p["period_start"]}
+    return {"score": p["score"], "history_status": p["history_status"], "source": p["source"], "period_start": p["period_start"],
+            "checked_on": today.isoformat()}
+
+
+def credit_for(conn, lakehouse, today: date, row: dict) -> dict | None:
+    """The credit check for a saved applicant: an existing customer by customer ID, anyone else by PAN and date of birth."""
+    if row["bank_relationship"] == "ETB" and row.get("customer_id"):
+        return credit_check(conn, lakehouse, today, customer_id=row["customer_id"])
+    return credit_check(conn, lakehouse, today, pan=row.get("pan"), date_of_birth=row.get("date_of_birth"))
+
+
+def known_codes(rs) -> set[str]:
+    return {d["code"] for d in rs.param("documents.required", "ETB_EST").value}
 
 
 def compute(rs, applicant: dict, inputs: dict, today: date) -> dict:
     f = inputs.get("bank_facts") or {}
-    known = {d["code"] for d in rs.param("documents.required", "ETB_EST").value}
-    unknown = set(inputs["documents_available"]) - known
+    unknown = set(inputs["documents_available"]) - known_codes(rs)
     if unknown:
         raise HTTPException(422, f"unknown document codes: {sorted(unknown)}")
     est = indicative.estimate(rs, indicative.EnquiryInput(
@@ -272,7 +288,7 @@ def get_enquiry(enquiry_id: UUID, staff: Staff = Depends(require_any_permission(
 
 @router.patch("/enquiries/{enquiry_id}")
 def update_enquiry(enquiry_id: UUID, body: EnquiryUpdate, staff: Staff = Depends(require_permission("enquiry.manage")), conn=Depends(get_conn),
-                   today: date = Depends(get_today)):
+                   lakehouse=Depends(get_lakehouse), today: date = Depends(get_today)):
     rs = active_rule_set(conn)
     row = load(conn, enquiry_id)
     if row["status"] != "DRAFT":
@@ -284,6 +300,10 @@ def update_enquiry(enquiry_id: UUID, body: EnquiryUpdate, staff: Staff = Depends
             inputs[k] = str(v) if isinstance(v, Decimal) else v
     if body.documents_available is not None:
         inputs["documents_available"] = sorted(set(body.documents_available))
+    else:  # a code retired by a later rule set (e.g. the one-year ITR) is dropped, not refused
+        inputs["documents_available"] = sorted(set(inputs["documents_available"]) & known_codes(rs))
+    if inputs.get("credit") is None:  # never checked (saved before the check) or the check failed: try again now
+        inputs["credit"] = credit_for(conn, lakehouse, today, row)
     if body.income_credited_here is not None:
         if body.income_credited_here and row["bank_relationship"] != "ETB":
             raise HTTPException(422, "A new-to-bank customer has no Bank of Baroda account for the income to be credited to")
@@ -294,6 +314,30 @@ def update_enquiry(enquiry_id: UUID, body: EnquiryUpdate, staff: Staff = Depends
                             "WHERE id = %s AND version = %s AND status = 'DRAFT' RETURNING id",
                             (json.dumps(est), json.dumps(est["documents"]), Decimal(inputs["requested_amount"]), int(inputs["requested_tenure_months"]), enquiry_id,
                              body.expected_version)).fetchone()
+        if done is None:
+            raise HTTPException(409, "The enquiry changed since you opened it. Reload it and try again.")
+    return view(load(conn, enquiry_id))
+
+
+@router.post("/enquiries/{enquiry_id}/credit-check")
+def recheck_credit(enquiry_id: UUID, body: Recheck, staff: Staff = Depends(require_permission("enquiry.manage")), conn=Depends(get_conn),
+                   lakehouse=Depends(get_lakehouse), today: date = Depends(get_today)):
+    """Checks the credit score again and works the figures out with it. Within a month it is the same score (one credit profile per PAN
+    per month); in a new month it has moved a few points. Open drafts only."""
+    rs = active_rule_set(conn)
+    row = load(conn, enquiry_id)
+    if row["status"] != "DRAFT":
+        raise HTTPException(409, f"Only a DRAFT enquiry can be checked again (this one is {row['status']})")
+    credit = credit_for(conn, lakehouse, today, row)
+    if credit is None:
+        raise HTTPException(503, "The credit score could not be checked: the credit records are unavailable or the PAN does not match them. Try again shortly.")
+    inputs = dict(row["indicative"]["inputs"]) | {"credit": credit}
+    inputs["documents_available"] = sorted(set(inputs["documents_available"]) & known_codes(rs))
+    est = compute(rs, row, inputs, today)
+    with staff_tx(conn, staff.user_id, staff.role):
+        done = conn.execute("UPDATE enquiries SET indicative = %s, docs_checklist = %s, version = version + 1, updated_at = now() "
+                            "WHERE id = %s AND version = %s AND status = 'DRAFT' RETURNING id",
+                            (json.dumps(est), json.dumps(est["documents"]), enquiry_id, body.expected_version)).fetchone()
         if done is None:
             raise HTTPException(409, "The enquiry changed since you opened it. Reload it and try again.")
     return view(load(conn, enquiry_id))

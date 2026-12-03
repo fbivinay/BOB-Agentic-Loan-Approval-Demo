@@ -41,6 +41,7 @@ function Detail() {
   const { data: e, error, reload } = useApi<Enquiry>(`/enquiries/${id}`)
   const [loan, setLoan] = useState<Loan | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
+  const [rechecking, setRechecking] = useState(false)
   useEffect(() => { if (e) setLoan(loanOf(e)) }, [e])
 
   if (error) return <Banner tone="problem">{error.message}</Banner>
@@ -111,7 +112,11 @@ function Detail() {
       )}
       {e.status === 'CLOSED' && <Banner>Closed: {e.indicative.closed_reason ?? 'no reason recorded'}</Banner>}
 
-      <Indicative est={e.indicative} />
+      <Indicative est={e.indicative} refreshingCredit={rechecking} onRefreshCredit={editable ? async () => {
+        setRechecking(true)
+        await run(() => api(`/enquiries/${e.id}/credit-check`, { body: { expected_version: e.version } }), { ok: 'Credit score checked', onDone: reload })
+        setRechecking(false)
+      } : undefined} />
 
       {editable && (
         <section className="card space-y-4">
