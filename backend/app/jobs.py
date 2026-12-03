@@ -274,7 +274,7 @@ def _shared_clients(model: str):
 
     storage = Storage(settings.supabase_url, settings.supabase_service_role_key, bucket="policy-sources", max_bytes=20 * 1024 * 1024,
                       mime_types=("text/html", "application/pdf")) if settings.supabase_service_role_key else None
-    return (docproc.Gemini(settings.gemini_api_key, model) if settings.gemini_api_key else None,
+    return (docproc.Gemini(settings.gemini_api_key, model, settings.gemini_relay_url, settings.gemini_relay_secret) if settings.gemini_api_key else None,
             Resend(settings.resend_api_key) if settings.resend_api_key else None,
             httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=60, follow_redirects=True), PolicyStore(), storage, EventSink())
 

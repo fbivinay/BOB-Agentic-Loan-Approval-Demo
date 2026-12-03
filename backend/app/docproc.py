@@ -278,12 +278,14 @@ def read_prompt(doc_type: str) -> str:
 class Gemini:
     """The Gemini Developer API (free tier, GEMINI_API_KEY). Only synthetic text with PANs removed is sent."""
 
-    def __init__(self, api_key: str, model: str):
+    def __init__(self, api_key: str, model: str, relay_url: str = "", relay_secret: str = ""):
         from google import genai
         from google.genai import types
 
-        # a hung call must not stall the job runner: it fails after 60 s and the job retries
-        self.client, self.model = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60_000)), model
+        # a hung call must not stall the job runner: it fails after 60 s and the job retries. With a relay, every call goes through it
+        # (the relay passes the key on to Google and answers with Google's reply), locked by the shared secret.
+        http = types.HttpOptions(timeout=60_000, base_url=relay_url.rstrip("/") + "/", headers={"x-relay-secret": relay_secret}) if relay_url else             types.HttpOptions(timeout=60_000)
+        self.client, self.model = genai.Client(api_key=api_key, http_options=http), model
 
     def generate(self, text: str, schema: type[BaseModel], file: tuple[bytes, str] | None = None) -> BaseModel:
         """One structured call: the reply must validate against `schema`. `file` is (bytes, mime type), sent inline with the prompt."""

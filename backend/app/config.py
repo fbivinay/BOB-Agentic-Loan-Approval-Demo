@@ -35,6 +35,9 @@ class Settings(BaseSettings):
         v = str(v or "").strip()
         return v[1:-1].strip() if len(v) >= 2 and v[0] == v[-1] and v[0] in "'\"" else v
     gemini_model: str = ""
+    # where the free Gemini API is not offered (FAILED_PRECONDITION), its calls go through the relay on Vercel (frontend/api/gemini-relay.js)
+    gemini_relay_url: str = ""
+    gemini_relay_secret: str = ""
     gemini_daily_cap: int = 200  # stop calling Gemini for the day at this many calls (free-tier guard)
 
     # Resend (free plan)

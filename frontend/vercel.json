@@ -1,9 +1,30 @@
 {
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://baroda-lending-desk-api.onrender.com/:path*" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/api/gemini-relay/:path*",
+      "destination": "/api/gemini-relay?path=:path*"
+    },
+    {
+      "source": "/api/:path*",
+      "destination": "https://baroda-lending-desk-api.onrender.com/:path*"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
   ],
   "headers": [
-    { "source": "/api/:path*", "headers": [{ "key": "x-vercel-enable-rewrite-caching", "value": "0" }] }
+    {
+      "source": "/api/:path*",
+      "headers": [
+        {
+          "key": "x-vercel-enable-rewrite-caching",
+          "value": "0"
+        }
+      ]
+    }
+  ],
+  "regions": [
+    "iad1"
   ]
 }
