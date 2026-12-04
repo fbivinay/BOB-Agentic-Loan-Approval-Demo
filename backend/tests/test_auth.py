@@ -176,14 +176,19 @@ def test_anon_key_style_token_cannot_reach_any_endpoint(client):
         assert get(client, path, anon).status_code == 401
 
 
-def test_staff_profile_is_read_again_after_30_seconds(monkeypatch):
-    """Every request needs the profile; it is read from the database at most every 30 s, and a missing one is never remembered."""
+def test_staff_profile_is_live_for_changes_and_at_most_30_seconds_old_for_reads(monkeypatch):
+    """Every request needs the profile. A page read may use one read in the last 30 s; anything that changes state reads the live row,
+    so a deactivation stops every change at once. A missing profile is never remembered."""
     reads, clock = [], [1000.0]
     uid, newcomer = person("LOAN_OFFICER"), uuid.uuid4()
     monkeypatch.setattr(auth, "load_staff", lambda u: reads.append(u) or PEOPLE.get(u))
     monkeypatch.setattr(auth.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(auth, "_staff_seen", {})
-    assert auth.cached_staff(uid)["role"] == "LOAN_OFFICER" and auth.cached_staff(uid) and reads == [uid]
+    page, change = (auth.get_staff_loader(SimpleNamespace(method=m)) for m in ("GET", "POST"))
+    assert page(uid)["role"] == "LOAN_OFFICER" and page(uid) and reads == [uid]  # the second page read is remembered
+    PEOPLE[uid] = PEOPLE[uid] | {"is_active": False}  # deactivated meanwhile
+    assert change(uid)["is_active"] is False and reads == [uid, uid]  # a change reads the live row at once
+    assert page(uid)["is_active"] is False and reads == [uid, uid]  # and page reads now see it too
     clock[0] += 31
-    assert auth.cached_staff(uid) and reads == [uid, uid]
-    assert auth.cached_staff(newcomer) is None and auth.cached_staff(newcomer) is None and reads.count(newcomer) == 2
+    assert page(uid) and reads == [uid, uid, uid]  # older than 30 s: read again
+    assert page(newcomer) is None and page(newcomer) is None and reads.count(newcomer) == 2

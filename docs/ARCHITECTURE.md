@@ -30,7 +30,7 @@ flowchart LR
 ```
 
 - **The backend is the only client of the database, storage, BigQuery, Gemini and Resend.** The browser holds only the Supabase anon key and the user's JWT.
-- **Roles and permissions** are read from the database (each person's kept for at most 30 seconds), never from token claims.
+- **Roles and permissions** are read from the database, never from token claims: live for every change, and at most 30 seconds old for page reads.
 - **Ground truth:** `lh_truth` holds the generator's answers, used only for evaluation. The app and agent identities have no access to it, and a test proves this (18 checks).
 
 ## Lifecycle swimlane

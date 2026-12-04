@@ -3,7 +3,8 @@
 * Tokens are Supabase Auth JWTs, verified here against the project's public signing keys (JWKS). No secret is needed.
 * Only asymmetric algorithms are accepted (so an HS256 token signed with a public key cannot pass), and exp, iat, sub, aud and iss are required.
 * The browser's anon key is also a JWT: it has no `sub` and role `anon`, so it is rejected.
-* The staff role is read from the staff_profiles table (kept at most 30 seconds), never from token claims or user-editable metadata.
+* The staff role is read from the staff_profiles table, never from token claims or user-editable metadata: live for anything that changes
+  state, and for page reads at most 30 seconds old.
 * Every endpoint declares what it needs with require_roles(...) or require_permission(...). The frontend hides things; this enforces.
 """
 
@@ -14,7 +15,7 @@ from typing import Callable
 from uuid import UUID
 
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt import PyJWKClient
 
@@ -77,20 +78,25 @@ STAFF_SECONDS = 30
 _staff_seen: dict[UUID, tuple[float, dict]] = {}
 
 
-def cached_staff(user_id: UUID) -> dict | None:
-    """The staff profile, read again after 30 seconds: every request needs it, and each read is a round trip to a database in another region.
-    ponytail: a deactivation or role change applies within 30 seconds, not at once; read on every request if it must be instant."""
+def staff_profile(user_id: UUID, fresh: bool = False) -> dict | None:
+    """The staff profile. Every request needs it and each read is a round trip to a database in another region, so a page read may use
+    one read in the last 30 seconds. `fresh` reads the live row: anything that changes state uses it, so a deactivation or a role change
+    stops every change at once.
+    ponytail: a deactivated or demoted person can still read pages for up to 30 seconds; read live on every request if that matters."""
     seen = _staff_seen.get(user_id)
-    if seen and time.monotonic() - seen[0] < STAFF_SECONDS:
+    if not fresh and seen and time.monotonic() - seen[0] < STAFF_SECONDS:
         return seen[1]
     row = load_staff(user_id)
-    if row is not None:  # someone without a profile yet is asked again next time, so a new profile works at once
+    if row is None:  # never remembered: a new profile works at once, and a removed one stops page reads at once too
+        _staff_seen.pop(user_id, None)
+    else:
         _staff_seen[user_id] = (time.monotonic(), row)
     return row
 
 
-def get_staff_loader() -> Callable[[UUID], dict | None]:
-    return cached_staff
+def get_staff_loader(request: Request) -> Callable[[UUID], dict | None]:
+    fresh = request.method not in ("GET", "HEAD")
+    return lambda user_id: staff_profile(user_id, fresh)
 
 
 def current_staff(creds: HTTPAuthorizationCredentials | None = Depends(_bearer), loader=Depends(get_staff_loader)) -> Staff:
