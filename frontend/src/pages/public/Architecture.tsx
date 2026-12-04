@@ -29,7 +29,7 @@ export function Architecture() {
   return (
     <PublicLayout eyebrow="Architecture" title="How it fits together">
       <Diagram title="System context" chart={SYSTEM}
-        caption="The backend is the only client of the database, storage, BigQuery, Gemini and Resend. The browser holds only the Supabase anon key and the signed-in person's token; roles are read from the database on every request." />
+        caption="The backend is the only client of the database, storage, BigQuery, Gemini and Resend. The browser holds only the Supabase anon key and the signed-in person's token; roles are read from the database, never from the sign-in token, and kept for at most 30 seconds." />
       <Diagram title="A loan, start to finish" chart={LIFECYCLE}
         caption="Every status change is a database transition with its actor, and the append-only audit trail records who did what and why." />
       <Diagram title="Document graph" chart={DOCUMENT_GRAPH}
