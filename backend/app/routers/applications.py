@@ -78,15 +78,20 @@ class Withdraw(BaseModel):
 
 
 # ---------------------------------------------------------------- helpers
-def load(conn, app_id: UUID) -> dict:
-    row = conn.execute(
-        "SELECT ap.*, a.customer_id, a.bank_relationship, a.full_name, a.date_of_birth, a.gender, a.mobile, a.email, a.pan, a.residency_status, a.is_staff, "
-        "a.employment_type, a.address_line, a.city, a.state, a.pincode, e.docs_checklist AS enquiry_checklist, e.reference AS enquiry_reference, "
-        "e.indicative -> 'inputs' AS enquiry_inputs "
-        "FROM applications ap JOIN applicants a ON a.id = ap.applicant_id LEFT JOIN enquiries e ON e.id = ap.enquiry_id WHERE ap.id = %s", (app_id,)).fetchone()
+APP_SQL = ("SELECT ap.*, a.customer_id, a.bank_relationship, a.full_name, a.date_of_birth, a.gender, a.mobile, a.email, a.pan, a.residency_status, "
+           "a.is_staff, a.employment_type, a.address_line, a.city, a.state, a.pincode, e.docs_checklist AS enquiry_checklist, "
+           "e.reference AS enquiry_reference, e.indicative -> 'inputs' AS enquiry_inputs "
+           "FROM applications ap JOIN applicants a ON a.id = ap.applicant_id LEFT JOIN enquiries e ON e.id = ap.enquiry_id WHERE ap.id = %s")
+
+
+def found(row: dict | None) -> dict:
     if row is None:
         raise HTTPException(404, "Application not found")
     return row
+
+
+def load(conn, app_id: UUID) -> dict:
+    return found(conn.execute(APP_SQL, (app_id,)).fetchone())
 
 
 def checklist_status(row: dict, docs: list[dict], provisional: dict | None = None) -> dict:
@@ -134,8 +139,15 @@ def doc_view(d: dict) -> dict:
 
 
 def view(conn, row: dict) -> dict:
-    docs = conn.execute("SELECT * FROM documents WHERE application_id = %s ORDER BY uploaded_at", (row["id"],)).fetchall()
-    terms = conn.execute("SELECT kind, amount, rate_bp, tenure_months, created_at FROM application_terms WHERE application_id = %s ORDER BY created_at", (row["id"],)).fetchall()
+    record = kyc.record_query(row)
+    with conn.pipeline():  # the four reads in one round trip to the database: sent together, then read once the block ends
+        docs = conn.execute("SELECT * FROM documents WHERE application_id = %s ORDER BY uploaded_at", (row["id"],))
+        terms = conn.execute("SELECT kind, amount, rate_bp, tenure_months, created_at FROM application_terms WHERE application_id = %s ORDER BY created_at",
+                             (row["id"],))
+        profile = conn.execute(*record) if record else None
+        kyc_docs = conn.execute(*kyc.current_documents_query(record)) if record else None
+    docs, terms = docs.fetchall(), terms.fetchall()
+    p = profile.fetchone() if profile else None
     return {
         "id": str(row["id"]), "reference": row["reference"], "status": row["status"], "version": row["version"], "enquiry_reference": row["enquiry_reference"],
         "applicant": {k: (str(row[k]) if isinstance(row[k], date) else row[k]) for k in ("customer_id", "bank_relationship", "full_name", "date_of_birth", "gender",
@@ -148,19 +160,19 @@ def view(conn, row: dict) -> dict:
         "income_credited_here": row["income_credited_here"],
         "intake": {"completed": row["intake_completed_at"] is not None,
                    "completed_at": row["intake_completed_at"].isoformat() if row["intake_completed_at"] else None, "missing_details": missing_details(row)},
-        "checklist": checklist_status(row, docs, provisional_checklist(conn, row)), "documents": [doc_view(d) for d in docs], "kyc": kyc_on_file(conn, row),
+        "checklist": checklist_status(row, docs, provisional_checklist(conn, row)), "documents": [doc_view(d) for d in docs],
+        "kyc": kyc_on_file(row, p, kyc_docs.fetchall() if p else []),
         "created_at": row["created_at"].isoformat(), "updated_at": row["updated_at"].isoformat(),
     }
 
 
-def kyc_on_file(conn, row: dict) -> dict | None:
+def kyc_on_file(row: dict, p: dict | None, docs: list[dict]) -> dict | None:
     """The customer's KYC record and its current documents: reused when verified and unchanged, so PAN and address proof are not asked for again."""
-    p = kyc.record_for(conn, row)
     if p is None:
         return None
     return {"profile_id": str(p["id"]), "kyc_status": p["kyc_status"], "verified_on": p["verified_on"].isoformat() if p["verified_on"] else None,
             "version": p["version"], "is_current": kyc.is_current(p), "reused": row["bank_relationship"] == "ETB" and kyc.is_current(p),
-            "documents": [kyc.doc_view(d) for d in kyc.documents(conn, p["id"], current_only=True)]}
+            "documents": [kyc.doc_view(d) for d in docs]}
 
 
 STATES = ("Andhra Pradesh", "Arunachal Pradesh", "Assam", "Bihar", "Chhattisgarh", "Goa", "Gujarat", "Haryana", "Himachal Pradesh", "Jharkhand", "Karnataka",
@@ -255,8 +267,8 @@ def list_applications(status: APP_STATUS | None = None, q: str | None = Query(de
         listed = conn.execute("SELECT ap.id, ap.reference, ap.status, ap.version, ap.requested_amount, ap.requested_tenure_months, ap.updated_at, "
                               "ap.intake_completed_at, a.full_name, a.customer_id, a.bank_relationship, a.mobile" + where
                               + " ORDER BY ap.updated_at DESC LIMIT %s", [*params, LIST_LIMIT])
-        counts = {r["status"]: r["n"] for r in by_status.fetchall()}
-        rows = listed.fetchall()
+    counts = {r["status"]: r["n"] for r in by_status.fetchall()}  # read after the block: inside it, each read waits for its own round trip
+    rows = listed.fetchall()
     return {"counts": counts, "applications": [{"id": str(r["id"]), "reference": r["reference"], "status": r["status"], "version": r["version"], "full_name": r["full_name"],
                               "customer_id": r["customer_id"], "relationship": r["bank_relationship"], "requested_amount": str(r["requested_amount"]),
                               "requested_tenure_months": r["requested_tenure_months"], "intake_completed": r["intake_completed_at"] is not None,

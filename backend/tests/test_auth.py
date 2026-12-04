@@ -174,3 +174,16 @@ def test_anon_key_style_token_cannot_reach_any_endpoint(client):
     anon = jwt.encode({"iss": ISS, "role": "anon", "iat": int(time.time()), "exp": int(time.time()) + 3600}, KEY, algorithm="ES256")
     for path in ("/me", "/manager-only", "/decide"):
         assert get(client, path, anon).status_code == 401
+
+
+def test_staff_profile_is_read_again_after_30_seconds(monkeypatch):
+    """Every request needs the profile; it is read from the database at most every 30 s, and a missing one is never remembered."""
+    reads, clock = [], [1000.0]
+    uid, newcomer = person("LOAN_OFFICER"), uuid.uuid4()
+    monkeypatch.setattr(auth, "load_staff", lambda u: reads.append(u) or PEOPLE.get(u))
+    monkeypatch.setattr(auth.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(auth, "_staff_seen", {})
+    assert auth.cached_staff(uid)["role"] == "LOAN_OFFICER" and auth.cached_staff(uid) and reads == [uid]
+    clock[0] += 31
+    assert auth.cached_staff(uid) and reads == [uid, uid]
+    assert auth.cached_staff(newcomer) is None and auth.cached_staff(newcomer) is None and reads.count(newcomer) == 2

@@ -87,14 +87,16 @@ def _client():
         target = settings.bq_impersonate_sa or f"sa-app-runtime@{settings.gcp_project}.iam.gserviceaccount.com"
         creds = impersonated_credentials.Credentials(source_credentials=source, target_principal=target,
                                                      target_scopes=["https://www.googleapis.com/auth/bigquery"], lifetime=3600)
-    return bigquery.Client(project=settings.gcp_project, credentials=creds, location=settings.bq_location)
+    # JOB_CREATION_OPTIONAL: a small lookup comes back in the first response, with no job to create and poll (about 1 s instead of 2.5 s)
+    return bigquery.Client(project=settings.gcp_project, credentials=creds, location=settings.bq_location,
+                           default_job_creation_mode="JOB_CREATION_OPTIONAL")
 
 
 def _run(sql: str, params: dict) -> list[dict]:
     from google.cloud import bigquery
 
     cfg = bigquery.QueryJobConfig(query_parameters=[bigquery.ScalarQueryParameter(k, "STRING", v) for k, v in params.items()], maximum_bytes_billed=CAP_BYTES)
-    return [dict(r.items()) for r in _client().query(sql, job_config=cfg).result()]
+    return [dict(r.items()) for r in _client().query_and_wait(sql, job_config=cfg)]
 
 
 def id_matches(rows: list[dict], q: str, limit: int = 20) -> list[dict]:

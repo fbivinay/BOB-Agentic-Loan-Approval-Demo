@@ -32,7 +32,7 @@ from app import jobs
 from app.auth import Staff, require_permission
 from app.db import get_conn, staff_tx
 from app.policy import finance
-from app.routers.applications import load
+from app.routers.applications import APP_SQL, found, load
 from app.routers.enquiries import in_period
 
 router = APIRouter(tags=["review"])
@@ -69,16 +69,22 @@ class Decision(Versioned):
 
 
 # ---------------------------------------------------------------- helpers
+LATEST_CHANGE_SQL = "SELECT id, after_terms, changed_at FROM term_changes WHERE application_id = %s ORDER BY changed_at DESC, id DESC LIMIT 1"
+ELIGIBLE_SQL = "SELECT amount, rate_bp, tenure_months FROM application_terms WHERE application_id = %s AND kind = 'ELIGIBLE' ORDER BY seq DESC LIMIT 1"
+PROCESSED_SQL = "SELECT processed_by(%s, %s) AS p"
+
+
 def current_terms(conn, app_id) -> dict | None:
     """The terms a decision would approve: the latest Branch Manager adjustment, else the engine's eligible terms."""
-    change = conn.execute("SELECT id, after_terms, changed_at FROM term_changes WHERE application_id = %s ORDER BY changed_at DESC, id DESC LIMIT 1",
-                          (app_id,)).fetchone()
+    change = conn.execute(LATEST_CHANGE_SQL, (app_id,)).fetchone()
+    return terms_from(change, None if change else conn.execute(ELIGIBLE_SQL, (app_id,)).fetchone())
+
+
+def terms_from(change: dict | None, e: dict | None) -> dict | None:
     if change:
         t = change["after_terms"]
         return {"amount": Decimal(str(t["amount"])), "rate_bp": int(t["rate_bp"]), "tenure_months": int(t["tenure_months"]), "source": "TERM_CHANGE",
                 "term_change_id": change["id"]}
-    e = conn.execute("SELECT amount, rate_bp, tenure_months FROM application_terms WHERE application_id = %s AND kind = 'ELIGIBLE' ORDER BY seq DESC LIMIT 1",
-                     (app_id,)).fetchone()
     if e:
         return {"amount": e["amount"], "rate_bp": e["rate_bp"], "tenure_months": e["tenure_months"], "source": "ELIGIBLE", "term_change_id": None}
     return None
@@ -112,7 +118,7 @@ def require_own_review(a: dict, staff: Staff) -> None:
 def processed(conn, app_id, staff: Staff) -> bool:
     """Four-eyes: anyone who did processing work on the file may not review, decide or release it. The database function is the one
     definition (migration 0016); the guards use it too."""
-    return conn.execute("SELECT processed_by(%s, %s) AS p", (app_id, staff.user_id)).fetchone()["p"]
+    return conn.execute(PROCESSED_SQL, (app_id, staff.user_id)).fetchone()["p"]
 
 
 def actions_for(a: dict, staff: Staff, own: bool, free_bm: bool = True) -> dict:
@@ -266,23 +272,29 @@ def decide(app_id: UUID, body: Decision, background: BackgroundTasks, staff: Sta
 # ---------------------------------------------------------------- review view
 @router.get("/applications/{app_id}/review")
 def review_view(app_id: UUID, staff: Staff = Depends(require_permission("application.view")), conn=Depends(get_conn)):
-    a = load(conn, app_id)
-    run = conn.execute("SELECT output FROM agent_runs WHERE id = %s", (a["ai_recommendation_run_id"],)).fetchone() if a["ai_recommendation_run_id"] else None
+    with conn.pipeline():  # every read in one round trip to the database: sent together, then read once the block ends
+        a = conn.execute(APP_SQL, (app_id,))
+        run = conn.execute("SELECT output FROM agent_runs WHERE id = (SELECT ai_recommendation_run_id FROM applications WHERE id = %s)", (app_id,))
+        people = conn.execute("SELECT user_id, full_name FROM staff_profiles")
+        eligible = conn.execute(ELIGIBLE_SQL, (app_id,))
+        approved = conn.execute("SELECT amount, rate_bp, tenure_months FROM application_terms WHERE application_id = %s AND kind = 'APPROVED' "
+                                "ORDER BY created_at DESC LIMIT 1", (app_id,))
+        changes = conn.execute("SELECT changed_by, changed_by_role, reason, before_terms, after_terms, changed_at FROM term_changes WHERE application_id = %s "
+                               "ORDER BY changed_at", (app_id,))
+        decisions = conn.execute("SELECT id, outcome, decided_by, decided_by_role, reason, ai_recommendation_snapshot, is_override, decided_at FROM decisions "
+                                 "WHERE application_id = %s ORDER BY decided_at", (app_id,))
+        events = conn.execute("SELECT event_type, actor_type, actor_id, actor_role, before_state, after_state, reason, occurred_at FROM audit_events "
+                              "WHERE application_id = %s AND event_type IN ('STATUS_TRANSITION', 'APPLICATION_TAKEOVER', 'REFERRED_TO_BRANCH_MANAGER', "
+                              "'TERM_CHANGE', 'DECISION_RECORDED', 'DECISION_OVERRIDE') ORDER BY id", (app_id,))
+        limits = conn.execute("SELECT key, value FROM demo_config WHERE key LIKE 'terms.%'")
+        change = conn.execute(LATEST_CHANGE_SQL, (app_id,))
+        own = conn.execute(PROCESSED_SQL, (app_id, staff.user_id))
+        free_bm = conn.execute("SELECT free_branch_manager_for(%s) AS f", (app_id,))
+    a, run = found(a.fetchone()), run.fetchone()
     out = (run or {}).get("output") or {}
-    people = {r["user_id"]: r["full_name"] for r in conn.execute("SELECT user_id, full_name FROM staff_profiles").fetchall()}
-    eligible = conn.execute("SELECT amount, rate_bp, tenure_months FROM application_terms WHERE application_id = %s AND kind = 'ELIGIBLE' ORDER BY seq DESC LIMIT 1",
-                            (app_id,)).fetchone()
-    approved = conn.execute("SELECT amount, rate_bp, tenure_months FROM application_terms WHERE application_id = %s AND kind = 'APPROVED' ORDER BY created_at DESC LIMIT 1",
-                            (app_id,)).fetchone()
-    changes = conn.execute("SELECT changed_by, changed_by_role, reason, before_terms, after_terms, changed_at FROM term_changes WHERE application_id = %s ORDER BY changed_at",
-                           (app_id,)).fetchall()
-    decisions = conn.execute("SELECT id, outcome, decided_by, decided_by_role, reason, ai_recommendation_snapshot, is_override, decided_at FROM decisions "
-                             "WHERE application_id = %s ORDER BY decided_at", (app_id,)).fetchall()
-    events = conn.execute("SELECT event_type, actor_type, actor_id, actor_role, before_state, after_state, reason, occurred_at FROM audit_events "
-                          "WHERE application_id = %s AND event_type IN ('STATUS_TRANSITION', 'APPLICATION_TAKEOVER', 'REFERRED_TO_BRANCH_MANAGER', 'TERM_CHANGE', "
-                          "'DECISION_RECORDED', 'DECISION_OVERRIDE') "
-                          "ORDER BY id", (app_id,)).fetchall()
-    limits = {r["key"]: str(r["value"]) for r in conn.execute("SELECT key, value FROM demo_config WHERE key LIKE 'terms.%'").fetchall()}
+    people = {r["user_id"]: r["full_name"] for r in people.fetchall()}
+    eligible, approved, changes, decisions, events = eligible.fetchone(), approved.fetchone(), changes.fetchall(), decisions.fetchall(), events.fetchall()
+    limits = {r["key"]: str(r["value"]) for r in limits.fetchall()}
     return {
         "application": {"id": str(a["id"]), "reference": a["reference"], "status": a["status"], "version": a["version"], "applicant": a["full_name"],
                         "relationship": a["bank_relationship"], "employment_type": a["employment_type"], "requested_amount": str(a["requested_amount"]),
@@ -294,7 +306,7 @@ def review_view(app_id: UUID, staff: Staff = Depends(require_permission("applica
         "ai": {"recommendation": a["ai_recommendation"], "label": "AI recommendation, human decides.", "summary": (out.get("summary") or {}).get("text"),
                "points": (out.get("summary") or {}).get("points"), "reasons": (out.get("assessment") or {}).get("reasons"), "policy": out.get("policy"),
                "disclaimer": out.get("disclaimer")},
-        "terms": {"eligible": terms_view(dict(eligible) | {"source": "ELIGIBLE"}) if eligible else None, "current": terms_view(current_terms(conn, app_id)),
+        "terms": {"eligible": terms_view(dict(eligible) | {"source": "ELIGIBLE"}) if eligible else None, "current": terms_view(terms_from(change.fetchone(), eligible)),
                   "approved": terms_view(dict(approved) | {"source": "APPROVED"}) if approved else None, "limits": limits, "label": DEMO_LABEL},
         "term_changes": [{"by": people.get(c["changed_by"]), "role": c["changed_by_role"], "reason": c["reason"], "before": c["before_terms"], "after": c["after_terms"],
                           "at": c["changed_at"].isoformat()} for c in changes],
@@ -304,6 +316,5 @@ def review_view(app_id: UUID, staff: Staff = Depends(require_permission("applica
         "history": [{"event": e["event_type"], "actor_type": e["actor_type"], "by": people.get(e["actor_id"]), "role": e["actor_role"],
                      "from": (e["before_state"] or {}).get("status"), "to": (e["after_state"] or {}).get("status"), "reason": e["reason"],
                      "at": e["occurred_at"].isoformat()} for e in events],
-        "actions": actions_for(a, staff, processed(conn, app_id, staff),
-                               conn.execute("SELECT free_branch_manager_for(%s) AS f", (app_id,)).fetchone()["f"]),
+        "actions": actions_for(a, staff, own.fetchone()["p"], free_bm.fetchone()["f"]),
     }

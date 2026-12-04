@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input'
 import { useApi } from '@/lib/useApi'
 import { can, useSession, type Me } from '@/lib/session'
 import { dateIN, inr, months, pct } from '@/lib/format'
-import type { AppRow, Enquiry, QueueRow } from '@/lib/types'
+import type { AppRow, EnquiryRow, QueueRow } from '@/lib/types'
 
 function greeting(): string {
   const h = Number(new Intl.DateTimeFormat('en-IN', { hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata' }).format(new Date()))
@@ -37,7 +37,7 @@ const appColumns: ColumnDef<AppRow>[] = [
   { id: 'next', header: 'Next step', cell: ({ row }) => <span className="text-xs whitespace-normal">{NEXT[row.original.status]}</span> },
   { accessorKey: 'updated_at', header: 'Updated', cell: ({ row }) => <span className="text-xs">{dateIN(row.original.updated_at)}</span> },
 ]
-const draftColumns: ColumnDef<Enquiry>[] = [
+const draftColumns: ColumnDef<EnquiryRow>[] = [
   { accessorKey: 'reference', header: 'Reference', cell: ({ row }) => <span className="font-mono text-xs">{row.original.reference}</span> },
   { id: 'customer', header: 'Customer', cell: ({ row: { original: e } }) => e.applicant.full_name },
   { id: 'requested', header: 'Requested', cell: ({ row: { original: e } }) => <span className="tabular">{inr(e.requested_amount)} · {months(e.requested_tenure_months)}</span> },
@@ -98,7 +98,7 @@ function OfficerView() {
   const [when, setWhen] = useState<When>(NO_WHEN)
   const toggle = (k: OfficerKey) => setShow(show === k ? 'all' : k)  // a second click on the same box shows everything again
   const period = useMemo(() => whenQuery(when), [when])
-  const drafts = useApi<{ enquiries: Enquiry[]; counts: Record<string, number> }>(`/enquiries?status=DRAFT${period}`)
+  const drafts = useApi<{ enquiries: EnquiryRow[]; counts: Record<string, number> }>(`/enquiries?status=DRAFT${period}`)
   const apps = useApi<{ applications: AppRow[]; counts: Record<string, number> }>(`/applications${period && `?${period.slice(1)}`}`)
   const all = apps.data?.applications
   const by = (...s: string[]) => all?.filter((a) => s.includes(a.status))

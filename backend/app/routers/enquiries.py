@@ -220,13 +220,16 @@ def _compute(rs, applicant: dict, inputs: dict, today: date) -> dict:
 
 
 def load(conn, enquiry_id: UUID) -> dict:
-    row = conn.execute("SELECT e.*, a.customer_id, a.bank_relationship, a.full_name, a.date_of_birth, a.mobile, a.pan, a.employment_type, a.is_staff, a.residency_status "
-                       "FROM enquiries e JOIN applicants a ON a.id = e.applicant_id WHERE e.id = %s", (enquiry_id,)).fetchone()
+    with conn.pipeline():  # both reads in one round trip to the database: sent together, then read once the block ends
+        row = conn.execute("SELECT e.*, a.customer_id, a.bank_relationship, a.full_name, a.date_of_birth, a.mobile, a.pan, a.employment_type, a.is_staff, "
+                           "a.residency_status FROM enquiries e JOIN applicants a ON a.id = e.applicant_id WHERE e.id = %s", (enquiry_id,))
+        # one row per file: the same file uploaded again (e.g. to retry a reading) replaces the earlier one on screen and in the figures
+        docs = conn.execute("SELECT * FROM (SELECT DISTINCT ON (sha256) * FROM enquiry_documents WHERE enquiry_id = %s "
+                            "ORDER BY sha256, uploaded_at DESC) d ORDER BY uploaded_at", (enquiry_id,))
+    row = row.fetchone()
     if row is None:
         raise HTTPException(404, "Enquiry not found")
-    # one row per file: the same file uploaded again (e.g. to retry a reading) replaces the earlier one on screen and in the figures
-    row["income_documents"] = conn.execute("SELECT * FROM (SELECT DISTINCT ON (sha256) * FROM enquiry_documents WHERE enquiry_id = %s "
-                                           "ORDER BY sha256, uploaded_at DESC) d ORDER BY uploaded_at", (enquiry_id,)).fetchall()
+    row["income_documents"] = docs.fetchall()
     return row
 
 
@@ -433,11 +436,21 @@ def list_enquiries(status: Literal["DRAFT", "CONVERTED", "CLOSED"] | None = None
         if status:
             where += " AND e.status = %s"
             params = [*params, status]
-        listed = conn.execute("SELECT e.*, a.customer_id, a.bank_relationship, a.full_name, a.date_of_birth, a.mobile, a.pan, a.employment_type, a.is_staff, "
-                              "a.residency_status" + where + " ORDER BY e.updated_at DESC LIMIT %s", [*params, LIST_LIMIT])
-        counts = {r["status"]: r["n"] for r in by_status.fetchall()}
-        rows = listed.fetchall()
-    return {"counts": counts, "enquiries": [view(r) for r in rows]}
+        # only what a list shows: the indicative figures and the checklist (most of an enquiry's size) are read when one is opened
+        listed = conn.execute("SELECT e.id, e.reference, e.status, e.version, e.requested_amount, e.requested_tenure_months, e.converted_application_id, "
+                              "e.created_at, e.updated_at, a.customer_id, a.bank_relationship, a.full_name, a.mobile, a.employment_type"
+                              + where + " ORDER BY e.updated_at DESC LIMIT %s", [*params, LIST_LIMIT])
+    counts = {r["status"]: r["n"] for r in by_status.fetchall()}  # read after the block: inside it, each read waits for its own round trip
+    return {"counts": counts, "enquiries": [list_view(r) for r in listed.fetchall()]}
+
+
+def list_view(row: dict) -> dict:
+    return {"id": str(row["id"]), "reference": row["reference"], "status": row["status"], "version": row["version"],
+            "applicant": {"customer_id": row["customer_id"], "relationship": row["bank_relationship"], "full_name": row["full_name"], "mobile": row["mobile"],
+                          "employment_type": row["employment_type"]},
+            "requested_amount": str(row["requested_amount"]), "requested_tenure_months": row["requested_tenure_months"],
+            "converted_application_id": str(row["converted_application_id"]) if row["converted_application_id"] else None,
+            "created_at": row["created_at"].isoformat(), "updated_at": row["updated_at"].isoformat()}
 
 
 @router.get("/enquiries/{enquiry_id}")

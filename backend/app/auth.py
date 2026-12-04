@@ -3,10 +3,11 @@
 * Tokens are Supabase Auth JWTs, verified here against the project's public signing keys (JWKS). No secret is needed.
 * Only asymmetric algorithms are accepted (so an HS256 token signed with a public key cannot pass), and exp, iat, sub, aud and iss are required.
 * The browser's anon key is also a JWT: it has no `sub` and role `anon`, so it is rejected.
-* The staff role is read from the staff_profiles table on every request, never from token claims or user-editable metadata.
+* The staff role is read from the staff_profiles table (kept at most 30 seconds), never from token claims or user-editable metadata.
 * Every endpoint declares what it needs with require_roles(...) or require_permission(...). The frontend hides things; this enforces.
 """
 
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Callable
@@ -72,8 +73,24 @@ def verify_token(token: str, jwks_client=None) -> dict:
     return claims
 
 
+STAFF_SECONDS = 30
+_staff_seen: dict[UUID, tuple[float, dict]] = {}
+
+
+def cached_staff(user_id: UUID) -> dict | None:
+    """The staff profile, read again after 30 seconds: every request needs it, and each read is a round trip to a database in another region.
+    ponytail: a deactivation or role change applies within 30 seconds, not at once; read on every request if it must be instant."""
+    seen = _staff_seen.get(user_id)
+    if seen and time.monotonic() - seen[0] < STAFF_SECONDS:
+        return seen[1]
+    row = load_staff(user_id)
+    if row is not None:  # someone without a profile yet is asked again next time, so a new profile works at once
+        _staff_seen[user_id] = (time.monotonic(), row)
+    return row
+
+
 def get_staff_loader() -> Callable[[UUID], dict | None]:
-    return load_staff
+    return cached_staff
 
 
 def current_staff(creds: HTTPAuthorizationCredentials | None = Depends(_bearer), loader=Depends(get_staff_loader)) -> Staff:

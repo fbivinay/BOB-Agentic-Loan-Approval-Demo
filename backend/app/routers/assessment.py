@@ -18,7 +18,7 @@ from app import jobs, policy_kb
 from app.assessment import HUMAN_DECIDES
 from app.auth import Staff, require_permission
 from app.db import get_conn, staff_tx
-from app.routers.applications import load
+from app.routers.applications import APP_SQL, found, load
 
 router = APIRouter(tags=["assessment"])
 
@@ -27,22 +27,27 @@ class Requeue(BaseModel):
     expected_version: int
 
 
+PENDING_SQL = ("SELECT status, attempts, max_attempts, last_error, run_after FROM jobs WHERE application_id = %s AND kind = 'assess_application' "
+               "AND status IN ('QUEUED', 'RUNNING') ORDER BY created_at DESC LIMIT 1")
+
+
 def _pending(conn, app_id) -> dict | None:
-    return conn.execute("SELECT status, attempts, max_attempts, last_error, run_after FROM jobs WHERE application_id = %s AND kind = 'assess_application' "
-                        "AND status IN ('QUEUED', 'RUNNING') ORDER BY created_at DESC LIMIT 1", (app_id,)).fetchone()
+    return conn.execute(PENDING_SQL, (app_id,)).fetchone()
 
 
 @router.get("/applications/{app_id}/assessment")
 def get_assessment(app_id: UUID, staff: Staff = Depends(require_permission("assessment.view")), conn=Depends(get_conn)):
-    a = load(conn, app_id)
-    run = conn.execute("SELECT id, status, steps, output, recommendation, model, error, started_at, finished_at FROM agent_runs "
-                       "WHERE application_id = %s AND graph = 'ASSESSMENT' ORDER BY (id = %s) DESC, started_at DESC LIMIT 1",
-                       (app_id, a["ai_recommendation_run_id"])).fetchone()
-    pending = _pending(conn, app_id)
-    terms = conn.execute("SELECT amount, rate_bp, tenure_months, seq, created_at FROM application_terms WHERE application_id = %s AND kind = 'ELIGIBLE' "
-                         "ORDER BY seq DESC LIMIT 1", (app_id,)).fetchone()
-    last_job = conn.execute("SELECT status, attempts, last_error FROM jobs WHERE application_id = %s AND kind = 'assess_application' ORDER BY created_at DESC LIMIT 1",
-                            (app_id,)).fetchone()
+    with conn.pipeline():  # the five reads in one round trip to the database: sent together, then read once the block ends
+        a = conn.execute(APP_SQL, (app_id,))
+        run = conn.execute("SELECT id, status, steps, output, recommendation, model, error, started_at, finished_at FROM agent_runs "
+                           "WHERE application_id = %s AND graph = 'ASSESSMENT' "
+                           "ORDER BY (id = (SELECT ai_recommendation_run_id FROM applications WHERE id = %s)) DESC, started_at DESC LIMIT 1", (app_id, app_id))
+        pending = conn.execute(PENDING_SQL, (app_id,))
+        terms = conn.execute("SELECT amount, rate_bp, tenure_months, seq, created_at FROM application_terms WHERE application_id = %s AND kind = 'ELIGIBLE' "
+                             "ORDER BY seq DESC LIMIT 1", (app_id,))
+        last_job = conn.execute("SELECT status, attempts, last_error FROM jobs WHERE application_id = %s AND kind = 'assess_application' "
+                                "ORDER BY created_at DESC LIMIT 1", (app_id,))
+    a, run, pending, terms, last_job = found(a.fetchone()), run.fetchone(), pending.fetchone(), terms.fetchone(), last_job.fetchone()
     return {
         "application": {"id": str(a["id"]), "reference": a["reference"], "status": a["status"], "version": a["version"],
                         "ai_recommendation": a["ai_recommendation"], "assessed_at": a["assessed_at"].isoformat() if a["assessed_at"] else None},

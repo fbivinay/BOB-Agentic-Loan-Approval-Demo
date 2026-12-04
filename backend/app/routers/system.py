@@ -17,7 +17,7 @@ router = APIRouter(tags=["system"])
 
 @router.get("/system/health")
 def health(staff: Staff = Depends(require_permission("system.view")), conn=Depends(get_conn)):
-    with conn.pipeline():  # every read in one round trip: issue them all, then fetch
+    with conn.pipeline():  # every read in one round trip: issue them all, then fetch after the block
         cur = [conn.execute(sql) for sql in (
             "SELECT id, status, trigger, started_at, finished_at, reports, proposals, errors, actions_run_url FROM monitor_runs ORDER BY started_at DESC LIMIT 1",
             STALE_SQL,
@@ -30,9 +30,9 @@ def health(staff: Staff = Depends(require_permission("system.view")), conn=Depen
             "SELECT (SELECT count(*) FROM policy_change_reports WHERE status = 'NEW') AS new_reports, "
             "(SELECT count(*) FROM policy_change_proposals WHERE status = 'OPEN') AS open_proposals",
         )]
-        last_run, stale_row = cur[0].fetchone(), cur[1].fetchone()
-        jobs, failed, docs, emails, usage, analytics = (c.fetchall() for c in cur[2:8])
-        policy = cur[8].fetchone()
+    last_run, stale_row = cur[0].fetchone(), cur[1].fetchone()  # read after the block: inside it, the first read waits for its own round trip
+    jobs, failed, docs, emails, usage, analytics = (c.fetchall() for c in cur[2:8])
+    policy = cur[8].fetchone()
     monitor = stale_view(stale_row) | {"last_run": None if last_run is None else {
         "id": str(last_run["id"]), "status": last_run["status"], "trigger": last_run["trigger"], "started_at": last_run["started_at"].isoformat(),
         "finished_at": last_run["finished_at"].isoformat() if last_run["finished_at"] else None, "reports": last_run["reports"],

@@ -17,7 +17,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH"],
     allow_headers=["Authorization", "Content-Type"],
     allow_credentials=False,  # the browser sends a bearer token, never cookies
-    max_age=600,
+    max_age=7200,  # the browser asks before each new address; keep its answer the longest Chrome allows (2 hours)
 )
 
 

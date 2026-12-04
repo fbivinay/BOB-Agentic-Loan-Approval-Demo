@@ -56,7 +56,9 @@ async function call<T>(path: string, init: Init): Promise<T> {
   const timeout = AbortSignal.timeout(TIMEOUT_MS)
   let res: Response
   try {
-    res = await fetch(`${API_URL}${path}`, {
+    // `?v=<version>` only tells a page to read again after a change; the server ignores it. Leaving it off the address keeps the
+    // address the same, so the browser reuses its earlier cross-site permission check (a whole extra round trip) instead of asking again.
+    res = await fetch(`${API_URL}${path.replace(/\?v=\d+$/, '')}`, {
       method: init.method ?? (body ? 'POST' : 'GET'), headers, body,
       signal: init.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
     })

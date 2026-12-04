@@ -53,6 +53,10 @@ export type Indicative = {
   closed_reason?: string
 }
 
+/** A row of an enquiry list: what the lists show, not the whole enquiry (opening one reads the rest). */
+export type EnquiryRow = Pick<Enquiry, 'id' | 'reference' | 'status' | 'version' | 'applicant' | 'requested_amount' | 'requested_tenure_months'
+  | 'converted_application_id' | 'created_at' | 'updated_at'>
+
 export type Enquiry = {
   id: string
   reference: string

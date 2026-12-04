@@ -75,8 +75,9 @@ def search(q: str | None = Query(default=None, max_length=60), status: Literal["
         by_status = by("kyc_status", " AND source = %s" if source else "", [source] if source else [])
         by_source = by("source", " AND kyc_status = %s" if status else "", [status] if status else [])
         listed = conn.execute(f"SELECT * FROM kyc_profiles{sql} ORDER BY updated_at DESC, customer_id LIMIT %s", (*sp, limit))
-        counts = {"status": {r["k"]: r["n"] for r in by_status.fetchall()}, "source": {r["k"]: r["n"] for r in by_source.fetchall()}}
-        rows = listed.fetchall()
+    # read after the block: inside it, each read waits for its own round trip
+    counts = {"status": {r["k"]: r["n"] for r in by_status.fetchall()}, "source": {r["k"]: r["n"] for r in by_source.fetchall()}}
+    rows = listed.fetchall()
     return {"total": sum(counts["status"].values()), "counts": counts,
             "profiles": [{"id": str(r["id"]), "customer_id": r["customer_id"], "pan": r["pan"], "full_name": r["full_name"], "city": r["city"],
                           "kyc_status": r["kyc_status"], "verified_on": r["verified_on"].isoformat() if r["verified_on"] else None,

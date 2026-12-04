@@ -13,12 +13,12 @@ import { Need } from '@/components/ProtectedRoute'
 import { useApi } from '@/lib/useApi'
 import { can, useSession } from '@/lib/session'
 import { dateTimeIN, inr, months } from '@/lib/format'
-import type { Enquiry } from '@/lib/types'
+import type { EnquiryRow } from '@/lib/types'
 
 const STATUSES = ['DRAFT', 'CONVERTED', 'CLOSED'] as const
 type Status = (typeof STATUSES)[number]
 
-const columns: ColumnDef<Enquiry>[] = [
+const columns: ColumnDef<EnquiryRow>[] = [
   { accessorKey: 'reference', header: 'Reference', cell: ({ row }) => <span className="font-mono text-xs">{row.original.reference}</span> },
   {
     id: 'applicant', header: 'Applicant', accessorFn: (e) => e.applicant.full_name,
@@ -55,9 +55,9 @@ function EnquiryList() {
   const period = useMemo(() => whenQuery(when), [when])
   const qs = (q ? `&q=${encodeURIComponent(q)}` : '') + period
   const lists = {
-    DRAFT: useApi<{ enquiries: Enquiry[]; counts: Record<string, number> }>(`/enquiries?status=DRAFT${qs}`),
-    CONVERTED: useApi<{ enquiries: Enquiry[]; counts: Record<string, number> }>(`/enquiries?status=CONVERTED${qs}`),
-    CLOSED: useApi<{ enquiries: Enquiry[]; counts: Record<string, number> }>(`/enquiries?status=CLOSED${qs}`),
+    DRAFT: useApi<{ enquiries: EnquiryRow[]; counts: Record<string, number> }>(`/enquiries?status=DRAFT${qs}`),
+    CONVERTED: useApi<{ enquiries: EnquiryRow[]; counts: Record<string, number> }>(`/enquiries?status=CONVERTED${qs}`),
+    CLOSED: useApi<{ enquiries: EnquiryRow[]; counts: Record<string, number> }>(`/enquiries?status=CLOSED${qs}`),
   }
   // exact totals from the database (every list carries them), not a count of the rows on screen
   const counts = (lists.DRAFT.data ?? lists.CONVERTED.data ?? lists.CLOSED.data)?.counts

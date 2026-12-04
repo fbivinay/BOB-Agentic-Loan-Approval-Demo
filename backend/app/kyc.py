@@ -32,15 +32,26 @@ def profile(conn, *, profile_id=None, customer_id: str | None = None, pan: str |
     return None
 
 
-def record_for(conn, app: dict) -> dict | None:
-    """The KYC record an application belongs to. An existing customer's is found by customer ID only. A new-to-bank applicant's only by
-    their PAN, and only a record that is itself new-to-bank (an existing customer's record is never reached by typing their PAN)."""
+def record_query(app: dict) -> tuple[str, tuple] | None:
+    """The KYC record an application belongs to, as a query to send along with others. An existing customer's is found by customer ID
+    only. A new-to-bank applicant's only by their PAN, and only a record that is itself new-to-bank (an existing customer's record is never
+    reached by typing their PAN)."""
     if app.get("customer_id"):
-        return profile(conn, customer_id=app["customer_id"])
+        return "SELECT * FROM kyc_profiles WHERE customer_id = %s", (app["customer_id"].upper(),)
     if app.get("pan"):
-        p = profile(conn, pan=app["pan"])
-        return p if p is not None and p["customer_id"] is None else None
+        return "SELECT * FROM kyc_profiles WHERE pan = %s AND customer_id IS NULL", (app["pan"].upper(),)
     return None
+
+
+def current_documents_query(record: tuple[str, tuple]) -> tuple[str, tuple]:
+    """The current documents of the record `record_query` finds, without waiting for that record first."""
+    return (f"SELECT * FROM kyc_documents WHERE profile_id IN (SELECT id FROM ({record[0]}) p) AND status = 'CURRENT' ORDER BY doc_type, version DESC",
+            record[1])
+
+
+def record_for(conn, app: dict) -> dict | None:
+    q = record_query(app)
+    return conn.execute(*q).fetchone() if q else None
 
 
 def is_current(p: dict | None) -> bool:
