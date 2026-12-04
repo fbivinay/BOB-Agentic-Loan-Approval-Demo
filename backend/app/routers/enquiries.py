@@ -82,6 +82,12 @@ class Convert(BaseModel):
     confirm: Literal[True]
 
 
+class PassProblem(BaseModel):
+    doc_id: UUID | None = Field(default=None, description="the flagged document; none for the income difference across documents")
+    text: str | None = Field(default=None, max_length=500, description="the income difference being passed, as shown")
+    note: str = Field(min_length=10, max_length=1000, description="what the person checked, kept with the record")
+
+
 class Recheck(BaseModel):
     expected_version: int
 
@@ -233,9 +239,10 @@ def view(row: dict) -> dict:
             "converted_application_id": str(row["converted_application_id"]) if row["converted_application_id"] else None,
             "income_documents": [{"id": str(d["id"]), "doc_type": d["doc_type"], "original_name": d["original_name"], "uploaded_at": d["uploaded_at"].isoformat(),
                                   "reading": d["reading"], "carried": d["carried_to_document_id"] is not None} for d in row.get("income_documents", [])],
-            # every problem the documents show, in one list: each document's own (name, date of birth, PAN) and the income across them
-            "document_problems": [f"{(d['reading'] or {}).get('kind', d['doc_type'])}: {p}" for d in row.get("income_documents", [])
-                                  for p in (d["reading"] or {}).get("problems", [])] + income_proof.cross_check(row.get("income_documents", [])),
+            # every problem the documents show that no one has passed yet (each document's own, and the income across them), and those passed
+            **dict(zip(("problem_items", "passed_items"), income_proof.problem_items(row.get("income_documents", [])))),
+            "document_problems": [f"{p['kind']}: {p['text']}" if p["doc_id"] else p["text"]
+                                  for p in income_proof.problem_items(row.get("income_documents", []))[0]],
             "missing_id": income_proof.missing_id(row.get("income_documents", [])),
             "created_at": row["created_at"].isoformat(), "updated_at": row["updated_at"].isoformat()}
 
@@ -579,6 +586,35 @@ def save_income_proof(conn, storage, deps, staff: Staff, enquiry_id: UUID, doc_t
     return view(load(conn, enquiry_id))
 
 
+@router.post("/enquiries/{enquiry_id}/problems/pass")
+def pass_problem(enquiry_id: UUID, body: PassProblem, staff: Staff = Depends(require_permission("document.verify")), conn=Depends(get_conn)):
+    """Verify and pass at the enquiry: a person checked a flagged document (or the income difference across the documents) against the
+    original and accepts it. Kept with the person's name and note; the problem no longer counts as open, and when the enquiry becomes an
+    application the person's decision verifies the application's copy of that document too."""
+    from datetime import datetime, timezone
+
+    row = load(conn, enquiry_id)
+    if row["status"] != "DRAFT":
+        raise HTTPException(409, f"Problems can be passed only on a DRAFT enquiry (this one is {row['status']})")
+    stamp = {"by": str(staff.user_id), "by_name": staff.full_name, "at": datetime.now(timezone.utc).isoformat(), "note": body.note.strip()}
+    docs = row["income_documents"]
+    with staff_tx(conn, staff.user_id, staff.role):
+        if body.doc_id is not None:
+            d = next((d for d in docs if d["id"] == body.doc_id), None)
+            if d is None or not (d["reading"] or {}).get("problems"):
+                raise HTTPException(404, "No flagged document with that id on this enquiry")
+            conn.execute("UPDATE enquiry_documents SET reading = reading || jsonb_build_object('accepted', %s::jsonb) WHERE id = %s",
+                         (json.dumps(stamp), body.doc_id))
+        else:
+            if not body.text or body.text not in income_proof.cross_check(docs):
+                raise HTTPException(409, "That income difference is no longer shown. Reload the enquiry.")
+            # kept with the latest bank statement: a new statement (new figures) shows the difference afresh
+            statement = [d for d in docs if d["doc_type"] == "BANK_STATEMENT"][-1]
+            conn.execute("UPDATE enquiry_documents SET reading = jsonb_set(reading, '{accepted_checks}', coalesce(reading -> 'accepted_checks', '[]'::jsonb) || %s::jsonb) "
+                         "WHERE id = %s", (json.dumps([stamp | {"text": body.text}]), statement["id"]))
+    return view(load(conn, enquiry_id))
+
+
 def carry_income_proof(conn, storage, staff: Staff, enquiry_id: UUID, app_id: UUID) -> list[str]:
     """At conversion the enquiry's documents become the application's (one copy of each file). Returns the new documents' ids."""
     from app.routers.applications import save_document
@@ -609,9 +645,33 @@ def after_conversion(deps, lakehouse, staff: Staff, app_id, carried: list) -> No
             list(pool.map(lambda i: jobs.drain(deps, keys=[f"process:{i}:1"]), carried))
     conn = deps.connect()
     try:
+        carry_passes(conn, app_id, carried)
         autofill_details(conn, lakehouse, load_app(conn, app_id), staff)
     finally:
         conn.close()
+
+
+def carry_passes(conn, app_id, carried: list) -> None:
+    """A document a person passed at the enquiry (Verify and pass) is verified in the application in that person's name, with their note,
+    once the AI has read it; anything the AI raises about it is recorded and resolved as accepted. Nothing is passed on anyone else's behalf."""
+    from app.auth import Staff as StaffRow
+    from app.db import load_staff
+    from app.ocr_store import get_ocr_store
+    from app.routers.documents import Accept, accept
+
+    for r in conn.execute("SELECT carried_to_document_id AS doc_id, reading -> 'accepted' AS a FROM enquiry_documents "
+                          "WHERE carried_to_document_id = ANY(%s) AND reading ? 'accepted'", (list(carried),)).fetchall():
+        doc = conn.execute("SELECT status FROM documents WHERE id = %s", (r["doc_id"],)).fetchone()
+        who = load_staff(UUID(r["a"]["by"]), conn)
+        if not doc or doc["status"] not in ("EXTRACTED", "NEEDS_MANUAL_REVIEW") or not who or not who["is_active"] or "document.verify" not in who["permissions"]:
+            continue
+        person = StaffRow(UUID(str(who["user_id"])), who["full_name"], who["email"], who["role"], frozenset(who["permissions"]))
+        try:
+            accept(app_id, r["doc_id"], Accept(note=f"Passed at the enquiry by {who['full_name']}: {r['a']['note']}"[:1000]), person, conn, get_ocr_store())
+        except Exception:  # noqa: BLE001  left for a person in the application, as any flagged document
+            import logging
+
+            logging.getLogger(__name__).warning("could not carry the enquiry's pass for %s", r["doc_id"], exc_info=True)
 
 
 @router.post("/enquiries/{enquiry_id}/convert", status_code=201)

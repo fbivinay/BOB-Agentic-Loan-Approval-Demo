@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { FileText, Gauge, Loader2, Search, UserPlus, X } from 'lucide-react'
+import { FileText, Gauge, Loader2, Search, Sparkles, UserPlus, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -13,8 +13,8 @@ import { api, ApiError } from '@/lib/api'
 import { checkApplicant, checkLoan, type ApplicantInput } from '@/lib/enquiryForm'
 import { EMPLOYMENT } from '@/lib/documents'
 import type { CustomerHit, Enquiry, Indicative } from '@/lib/types'
-import { CreditScore } from '@/pages/enquiry/CreditScore'
-import { AiReviewing, INCOME_TYPES, IncomePicker, isId, missingId, type IncomeType } from '@/pages/enquiry/IncomeProof'
+import { CreditScore, CreditScoreSkeleton } from '@/pages/enquiry/CreditScore'
+import { AiReviewing, GROUP_TITLE, INCOME_TYPES, IncomePicker, groupOf, missingId, type DocGroup, type IncomeType } from '@/pages/enquiry/IncomeProof'
 import { checkUpload } from '@/lib/upload'
 import { DocumentFields, emptyLoan, LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
 
@@ -25,6 +25,8 @@ const blankPerson: ApplicantInput & { gender: string; residency_status: string }
 
 type CreditCheck = { credit: NonNullable<Indicative['credit']>; rate_table: NonNullable<Indicative['rate_table']>; foir_limit_percent: number }
 const PAN = /^(SYNP\d{7}[A-Z]|[A-Z]{5}\d{4}[A-Z])$/
+// what the PAN records can fill, in the form's reading order (the order they fill in)
+const FILLS = ['full_name', 'date_of_birth', 'gender', 'mobile', 'email', 'residency_status', 'employment_type'] as const
 
 export function EnquiryNew() {
   return (
@@ -47,22 +49,31 @@ function NewEnquiry() {
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [check, setCheck] = useState<CreditCheck | null>(null)
-  // a new applicant's PAN fills the rest of the form from the PAN records
+  // a new applicant's PAN fills the rest of the form from the PAN records: the fields shimmer while it is looked up, then fill in
+  // turn, each marked as filled until it is changed by hand
   const [panNote, setPanNote] = useState<{ tone: 'good' | 'watch'; text: string; customerId?: string } | null>(null)
+  const [lookingUp, setLookingUp] = useState(false)
+  const [filled, setFilled] = useState<string[]>([])
   useEffect(() => {
-    if (mode !== 'new' || !PAN.test(person.pan)) { setPanNote(null); return }
+    setPanNote(null)
+    setFilled([])
+    if (mode !== 'new' || !PAN.test(person.pan)) return
     const ctl = new AbortController()
+    setLookingUp(true)
     api<Record<string, string | null> & { existing_customer_id?: string }>(`/customers/pan?pan=${person.pan}`, { signal: ctl.signal, quiet: true })
       .then((r) => {
         if (r.existing_customer_id) return setPanNote({ tone: 'watch', text: `This PAN belongs to an existing customer, ${r.existing_customer_id}.`, customerId: r.existing_customer_id })
         setPerson((p) => ({ ...p, full_name: r.full_name ?? p.full_name, date_of_birth: r.date_of_birth ?? p.date_of_birth, gender: r.gender ?? p.gender,
           mobile: r.mobile ?? p.mobile, email: r.email ?? p.email, residency_status: r.residency_status ?? p.residency_status,
           employment_type: r.employment_type ?? p.employment_type }))
+        setFilled(FILLS.filter((k) => r[k]))
         setPanNote({ tone: 'good', text: 'Details filled from the PAN records. Confirm them with the customer.' })
       })
       .catch((e) => { if (!ctl.signal.aborted) setPanNote({ tone: 'watch', text: e instanceof ApiError ? e.message : 'The PAN could not be looked up.' }) })
-    return () => ctl.abort()
+      .finally(() => { if (!ctl.signal.aborted) setLookingUp(false) })
+    return () => { ctl.abort(); setLookingUp(false) }
   }, [mode, person.pan])
+  const fx = (k: (typeof FILLS)[number]) => ({ fill: lookingUp ? 'loading' as const : filled.includes(k) ? 'filled' as const : undefined, order: FILLS.indexOf(k) })
   async function pickExisting(id: string) {
     const hit = (await api<{ results: CustomerHit[] }>(`/customers/suggest?q=${encodeURIComponent(id)}`)).results.find((h) => h.customer_id === id)
     setMode('existing')
@@ -73,9 +84,9 @@ function NewEnquiry() {
   const [progress, setProgress] = useState<string | null>(null)
   const REQ: Record<IncomeType, string> = { ITR: 'ITR_2Y', SALARY_SLIP: 'SALARY_SLIPS_3M', BANK_STATEMENT: 'BANK_STATEMENT_6M', PAN_CARD: 'PAN_CARD', AADHAAR_MASKED: 'ADDRESS_PROOF', PASSPORT: 'ADDRESS_PROOF', DRIVING_LICENCE: 'ADDRESS_PROOF' }
   // the files chosen in one section (ID proof, or income proof), each removable before saving
-  const staged = (id: boolean) => proofs.some((p) => isId(p.type) === id) && (
+  const staged = (group: DocGroup) => proofs.some((p) => groupOf(p.type) === group) && (
     <ul className="divide-y divide-line rounded-lg border border-border">
-      {proofs.map((p, i) => isId(p.type) === id && (
+      {proofs.map((p, i) => groupOf(p.type) === group && (
         <li key={`${p.file.name}-${i}`} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
           <span className="flex items-center gap-2"><FileText className="size-4 text-brand" />
             {INCOME_TYPES.find((t) => t.code === p.type)!.label} <span className="text-muted-foreground">· {p.file.name}</span></span>
@@ -143,7 +154,8 @@ function NewEnquiry() {
   async function submit() {
     const p = (mode === 'new' && checkApplicant(person, todayIST())) || (mode === 'existing' && !customer && 'Find and pick the customer first.') || checkLoan(loan)
       || (!check && 'Check the CIBIL score first (section 3).')
-      || (missingId(proofs.map((x) => x.type)).length > 0 && `Add the ID proof (section 5): ${missingId(proofs.map((x) => x.type)).join(' and ')}.`) || null
+      || (missingId(proofs.map((x) => x.type)).includes('PAN card') && 'Add the PAN card (section 5).')
+      || (missingId(proofs.map((x) => x.type)).length > 0 && 'Add the ID proof: Aadhaar, driving licence or passport (section 6).') || null
     setProblem(p)
     if (p) return
     const body: Record<string, unknown> = { requested_amount: loan.amount, requested_tenure_months: Number(loan.tenure), documents_available: loan.docs }
@@ -177,7 +189,10 @@ function NewEnquiry() {
     }
   }
 
-  const setP = (k: keyof typeof person) => (e: { target: { value: string } }) => setPerson({ ...person, [k]: e.target.value })
+  const setP = (k: keyof typeof person) => (e: { target: { value: string } }) => {
+    setPerson({ ...person, [k]: e.target.value })
+    setFilled((f) => f.filter((x) => x !== k))
+  }
 
   return (
     <div className="space-y-6">
@@ -231,29 +246,34 @@ function NewEnquiry() {
           <div className="grid grid-cols-3 gap-4">
             <Field label="PAN" htmlFor="pan">
               <Input id="pan" value={person.pan} onChange={(e) => setPerson({ ...person, pan: e.target.value.toUpperCase() })} placeholder="SYNP1234567A" />
+              {lookingUp && <Loader2 className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 animate-spin text-muted-foreground" aria-hidden="true" />}
             </Field>
-            <Field label="Full name" htmlFor="full_name"><Input id="full_name" value={person.full_name} onChange={setP('full_name')} /></Field>
-            <Field label="Date of birth" htmlFor="dob"><Input id="dob" type="date" max={todayIST()} value={person.date_of_birth} onChange={setP('date_of_birth')} /></Field>
-            <Field label="Gender (optional)" htmlFor="gender">
+            <Field label="Full name" htmlFor="full_name" {...fx('full_name')}><Input id="full_name" value={person.full_name} onChange={setP('full_name')} /></Field>
+            <Field label="Date of birth" htmlFor="dob" {...fx('date_of_birth')}><Input id="dob" type="date" max={todayIST()} value={person.date_of_birth} onChange={setP('date_of_birth')} /></Field>
+            <Field label="Gender (optional)" htmlFor="gender" {...fx('gender')}>
               <select id="gender" className={selectClass} value={person.gender} onChange={setP('gender')}>
                 <option value="">Not stated</option><option value="F">Female</option><option value="M">Male</option><option value="O">Other</option>
               </select>
             </Field>
-            <Field label="Mobile" htmlFor="mobile"><Input id="mobile" inputMode="numeric" maxLength={10} value={person.mobile} onChange={setP('mobile')} placeholder="98765 01234" /></Field>
-            <Field label="Email (optional)" htmlFor="email"><Input id="email" type="email" value={person.email} onChange={setP('email')} /></Field>
-            <Field label="Residency" htmlFor="residency">
+            <Field label="Mobile" htmlFor="mobile" {...fx('mobile')}><Input id="mobile" inputMode="numeric" maxLength={10} value={person.mobile} onChange={setP('mobile')} placeholder="98765 01234" /></Field>
+            <Field label="Email (optional)" htmlFor="email" {...fx('email')}><Input id="email" type="email" value={person.email} onChange={setP('email')} /></Field>
+            <Field label="Residency" htmlFor="residency" {...fx('residency_status')}>
               <select id="residency" className={selectClass} value={person.residency_status} onChange={setP('residency_status')}>
                 <option value="RESIDENT">Resident</option><option value="NRI">Non-resident (NRI)</option>
               </select>
             </Field>
-            <Field label="Employment" htmlFor="employment">
+            <Field label="Employment" htmlFor="employment" {...fx('employment_type')}>
               <select id="employment" className={selectClass} value={person.employment_type} onChange={setP('employment_type')}>
                 {Object.entries(EMPLOYMENT).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select>
             </Field>
             <div className="col-span-3 flex flex-wrap items-center gap-2">
               <Pill>New to bank</Pill>
-              {panNote && <span className={panNote.tone === 'good' ? 'text-sm text-good' : 'text-sm text-watch'}>{panNote.text}</span>}
+              {panNote && (
+                <span className={panNote.tone === 'good' ? 'fill-note inline-flex items-center gap-1.5 text-sm text-good' : 'text-sm text-watch'}>
+                  {panNote.tone === 'good' && <Sparkles className="size-3.5 text-brand" aria-hidden="true" />}{panNote.text}
+                </span>
+              )}
               {panNote?.customerId && <Button size="sm" variant="outline" onClick={() => void pickExisting(panNote.customerId!)}>Use {panNote.customerId}</Button>}
             </div>
           </div>
@@ -275,7 +295,7 @@ function NewEnquiry() {
         {checkError && <Banner tone="problem">{checkError}</Banner>}
         {check ? (
           <CreditScore bare credit={check.credit} rateTable={check.rate_table} emis={check.credit.emi_total} onRefresh={checkCibil} refreshing={checking} />
-        ) : !checkError && (
+        ) : checking ? <CreditScoreSkeleton /> : !checkError && (
           <p className="text-sm text-muted-foreground">
             {mode === 'existing' ? 'Pick the customer, then check their CIBIL score.' : 'Enter the PAN and date of birth, then check the CIBIL score.'}
           </p>
@@ -286,15 +306,22 @@ function NewEnquiry() {
         <h2 className="section-head">4. Income proof</h2>
         <p className="text-sm text-muted-foreground">Income tax returns for the last 2 years, or salary slips and the bank statement of the salary account. The AI reads each one when you save.</p>
         <DocumentFields value={loan} onChange={setLoan} existingCustomer={mode === 'existing'} customerId={customer?.customer_id} disabled={busy} />
-        {staged(false)}
+        {staged('income')}
         <IncomePicker onPick={pick} busy={busy} />
       </section>
 
       <section className="card space-y-4">
-        <h2 className="section-head">5. ID proof</h2>
-        <p className="text-sm text-muted-foreground">Required: the PAN card, and one of masked Aadhaar, passport or driving licence. The AI checks the name, date of birth and PAN on them against the customer's details.</p>
-        {staged(true)}
-        <IncomePicker id onPick={pick} busy={busy} />
+        <h2 className="section-head">5. {GROUP_TITLE.pan}</h2>
+        <p className="text-sm text-muted-foreground">Required. The AI checks the name, date of birth and PAN on it against the customer's details.</p>
+        {staged('pan')}
+        <IncomePicker group="pan" onPick={pick} busy={busy} />
+      </section>
+
+      <section className="card space-y-4">
+        <h2 className="section-head">6. {GROUP_TITLE.id}</h2>
+        <p className="text-sm text-muted-foreground">Required: one of masked Aadhaar, driving licence or passport. The AI checks the name and date of birth on it against the customer's details.</p>
+        {staged('id')}
+        <IncomePicker group="id" onPick={pick} busy={busy} />
       </section>
       {progress && <AiReviewing key={progress} label={progress.replace('Reading ', '').replace(' with AI…', '')} />}
 

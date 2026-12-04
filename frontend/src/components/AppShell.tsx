@@ -1,4 +1,5 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { reloadIfNewBuild } from '@/lib/version'
 import { LogOut, Settings } from 'lucide-react'
 import { Suspense, useEffect, useRef, useState } from 'react'
 import { Logo } from '@/components/Logo'
@@ -74,7 +75,7 @@ export function AppShell() {
   const [confirm, setConfirm] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
   const { pathname } = useLocation()
-  useEffect(() => { panel.current?.scrollTo({ top: 0 }) }, [pathname])
+  useEffect(() => { panel.current?.scrollTo({ top: 0 }); void reloadIfNewBuild() }, [pathname])
   // Once the first page has had its own reads, the other pages' first screens load in the background.
   useEffect(() => {
     if (!me) return

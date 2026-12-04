@@ -40,7 +40,10 @@ export const TABS: Tab[] = [
   { key: 'history', label: 'History', show: () => true, Component: HistoryTab },
 ]
 
-const busy = (a: Application) => a.status === 'DOCS_VERIFIED' || a.documents.some((d) => d.status === 'UPLOADED' || d.status === 'AWAITING_OCR')
+// Just after conversion the server is still filling in the email and address (from the records and the ID proof): keep reading until they land.
+// ponytail: a fixed 30 s window from creation; a server flag for "still filling" if that ever takes longer.
+const settling = (a: Application) => a.status === 'INTAKE' && a.intake.missing_details.length > 0 && Date.now() - Date.parse(a.created_at) < 30_000
+const busy = (a: Application) => a.status === 'DOCS_VERIFIED' || a.documents.some((d) => d.status === 'UPLOADED' || d.status === 'AWAITING_OCR') || settling(a)
 
 export function ApplicationDetail() {
   return (

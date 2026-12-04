@@ -15,13 +15,13 @@ LABEL = {"ITR": "Income tax return", "SALARY_SLIP": "Salary slip", "BANK_STATEME
          "AADHAAR_MASKED": "Aadhaar (masked)", "PASSPORT": "Passport", "DRIVING_LICENCE": "Driving licence"}
 REQUIREMENT = {"ITR": "ITR_2Y", "SALARY_SLIP": "SALARY_SLIPS_3M", "BANK_STATEMENT": "BANK_STATEMENT_6M", "PAN_CARD": "PAN_CARD",
                "AADHAAR_MASKED": "ADDRESS_PROOF", "PASSPORT": "ADDRESS_PROOF", "DRIVING_LICENCE": "ADDRESS_PROOF"}  # where it goes in the application
-SECOND_ID = ("AADHAAR_MASKED", "PASSPORT", "DRIVING_LICENCE")  # with the PAN card, one of these is required before an enquiry becomes an application
+SECOND_ID = ("AADHAAR_MASKED", "DRIVING_LICENCE", "PASSPORT")  # with the PAN card, one of these is required before an enquiry becomes an application
 
 
 def missing_id(docs: list[dict]) -> list[str]:
     """The ID proof still to upload: the PAN card, and one of masked Aadhaar, passport or driving licence."""
     have = {d["doc_type"] for d in docs}
-    return ([] if "PAN_CARD" in have else ["PAN card"]) + ([] if have & set(SECOND_ID) else ["Aadhaar, passport or driving licence"])
+    return ([] if "PAN_CARD" in have else ["PAN card"]) + ([] if have & set(SECOND_ID) else ["Aadhaar, driving licence or passport"])
 MISMATCH_PERCENT = 15  # salary slips and the bank statement's credits further apart than this: the income is flagged
 
 
@@ -141,6 +141,23 @@ def summarise(doc_type: str, f: dict, applicant: dict | str) -> dict:
     return {"kind": LABEL[doc_type], "name": name, "name_matches": name_matches(name, applicant["full_name"]), "issuer": issuer, "period": period,
             "monthly_income": str(monthly) if monthly is not None else None, "basis": basis, **{k: v for k, v in extra.items() if v is not None},
             "problems": problems(f, applicant, name)}
+
+
+def problem_items(docs: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Every problem the enquiry's documents show, as (open, passed): each document's own (name, date of birth, PAN), and the income
+    across them. A problem a person checked and passed (Verify and pass) is listed with who passed it and their note."""
+    open_, passed = [], []
+    for d in docs:
+        r = d.get("reading") or {}
+        section = "pan" if d["doc_type"] == "PAN_CARD" else "id" if d["doc_type"] in SECOND_ID else "income"
+        for p in r.get("problems", []):
+            item = {"doc_id": str(d["id"]), "kind": r.get("kind", d["doc_type"]), "text": p, "section": section}
+            (passed if r.get("accepted") else open_).append(item | ({"accepted": r["accepted"]} if r.get("accepted") else {}))
+    accepted = {a["text"]: a for d in docs for a in (d.get("reading") or {}).get("accepted_checks", [])}
+    for t in cross_check(docs):
+        item = {"doc_id": None, "kind": "Income", "text": t, "section": "income"}
+        (passed if t in accepted else open_).append(item | ({"accepted": accepted[t]} if t in accepted else {}))
+    return open_, passed
 
 
 def cross_check(docs: list[dict]) -> list[str]:

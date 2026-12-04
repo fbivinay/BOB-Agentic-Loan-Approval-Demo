@@ -56,8 +56,8 @@ def test_cross_check_slips_against_statement():
 
 def test_missing_id():
     d = lambda t: {"doc_type": t}  # noqa: E731
-    assert ip.missing_id([]) == ["PAN card", "Aadhaar, passport or driving licence"]
-    assert ip.missing_id([d("PAN_CARD"), d("ITR")]) == ["Aadhaar, passport or driving licence"]
+    assert ip.missing_id([]) == ["PAN card", "Aadhaar, driving licence or passport"]
+    assert ip.missing_id([d("PAN_CARD"), d("ITR")]) == ["Aadhaar, driving licence or passport"]
     assert ip.missing_id([d("PAN_CARD"), d("DRIVING_LICENCE")]) == []
     assert ip.missing_id([d("PASSPORT")]) == ["PAN card"]
 

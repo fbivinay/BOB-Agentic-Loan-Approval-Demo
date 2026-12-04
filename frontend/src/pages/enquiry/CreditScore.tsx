@@ -1,6 +1,8 @@
+import type { CSSProperties } from 'react'
 import { Loader2, RefreshCw } from 'lucide-react'
 import cibilLogo from '@/assets/cibil-logo.webp'
 import { Button } from '@/components/ui/button'
+import { Skeleton } from '@/components/ui/skeleton'
 import { dateIN, inr } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { Indicative } from '@/lib/types'
@@ -23,7 +25,6 @@ const at = (score: number, r = R) => {
 
 function Dial({ score }: { score: number | null }) {
   const known = score !== null && score >= 0
-  const [nx, ny] = at(known ? score : 0, R - 22)
   return (
     <svg viewBox="0 0 220 128" className="w-full max-w-[15rem]" role="img"
       aria-label={known ? `Credit score ${score} out of ${MAX}` : score === -1 ? 'No credit score' : 'Credit score not checked'}>
@@ -37,11 +38,29 @@ function Dial({ score }: { score: number | null }) {
       })}
       {known && (
         <>
-          <line x1={CX} y1={CY} x2={nx} y2={ny} stroke="var(--ink)" strokeWidth={3} strokeLinecap="round" />
+          {/* drawn pointing at 0 and turned to the score (.dial-needle): it swings up when the score first shows, and glides on a refresh */}
+          <line x1={CX} y1={CY} x2={CX - (R - 22)} y2={CY} stroke="var(--ink)" strokeWidth={3} strokeLinecap="round" className="dial-needle"
+            style={{ '--needle': `${(180 * Math.min(score, MAX)) / MAX}deg`, transformOrigin: `${CX}px ${CY}px` } as CSSProperties} />
           <circle cx={CX} cy={CY} r={6} fill="var(--ink)" />
         </>
       )}
     </svg>
+  )
+}
+
+/** The score's shape while the credit bureau answers (a few seconds): the dial, the score under it and the rate table beside it. */
+export function CreditScoreSkeleton() {
+  return (
+    <div className="space-y-3" role="status" aria-label="Checking the CIBIL score">
+      <Skeleton className="h-5 w-28" />
+      <div className="flex items-center gap-5">
+        <div className="flex w-60 shrink-0 flex-col items-center gap-2">
+          <Skeleton className="h-28 w-full rounded-t-full" />
+          <Skeleton className="h-8 w-20" />
+        </div>
+        <div className="w-full space-y-3">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-5" />)}</div>
+      </div>
+    </div>
   )
 }
 
@@ -65,7 +84,7 @@ export function CreditScore({ credit, rateTable, checkedOn, emis, onRefresh, ref
   const current = (r: (typeof rows)[number]) =>
     score !== null && (score === -1 ? r.min === -1 : r.min !== -1 && score >= r.min && (r.max === null || score <= r.max))
   return (
-    <div className={cn('space-y-3', !bare && 'card')}>
+    <div className={cn('space-y-3', bare ? 'arrive' : 'card')}>
       <div className="flex items-start justify-between gap-3">
         <span>
           <span className="flex items-center gap-1.5 text-sm font-medium">
@@ -83,7 +102,9 @@ export function CreditScore({ credit, rateTable, checkedOn, emis, onRefresh, ref
       <div className="flex items-center gap-5">
         <div className="flex shrink-0 flex-col items-center">
           <Dial score={score} />
-          <span className={cn('-mt-6 text-3xl font-semibold tabular-nums', score === null && 'text-muted-foreground')}>{score ?? '—'}</span>
+          <span className={cn('-mt-6 text-3xl font-semibold tabular-nums', score === null && 'text-muted-foreground')}>
+            {score !== null && score >= 0 ? <span className="score-count" style={{ '--score': score } as CSSProperties} aria-hidden="true" /> : (score ?? '—')}
+          </span>
           <span className="text-xs text-muted-foreground">
             {score === null ? 'Could not be checked: the PAN does not match the credit records' : score === -1 ? 'No credit score' : `out of ${MAX}`}
           </span>

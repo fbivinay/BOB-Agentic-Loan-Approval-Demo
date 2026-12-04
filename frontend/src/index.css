@@ -612,6 +612,65 @@ body::before {
   box-shadow: 0 0 10px color-mix(in srgb, var(--brand) 55%, transparent);
 }
 
+/* -------------------------------------------------------------- auto-fill -- */
+/* A field the app fills in for the user (components/Field.tsx `fill`). While the answer is fetched it shimmers like every
+   other loading placeholder. When it lands, a brand light passes over each field in reading order and the value writes
+   itself in behind it; the field keeps a warm tint, and a spark by its label, until the user changes it. The light moves
+   as a background inside an overlay the size of the field, so nothing needs clipping and focus rings stay whole. */
+.field-control { position: relative; }
+[data-fill] > .field-control::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius);
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent 35%, var(--fill-light) 50%, transparent 65%) 100% 0 / 300% 100% no-repeat;
+}
+/* Two names for one sweep: the light that passes when a value lands must start afresh, and an animation whose name
+   is unchanged would carry on from where the loading shimmer was instead. */
+@keyframes fill-wait { from { background-position: 100% 0; } to { background-position: 0 0; } }
+@keyframes fill-pass { from { background-position: 100% 0; } to { background-position: 0 0; } }
+
+[data-fill="loading"] > .field-control { --fill-light: rgba(255, 255, 255, 0.8); }
+[data-fill="loading"] > .field-control::after { animation: fill-wait 1.6s cubic-bezier(0.4, 0, 0.2, 1) 120ms infinite; }
+[data-fill="loading"] > .field-control > :is(input, select) {
+  background-color: color-mix(in srgb, var(--ink) 7%, var(--surface));
+  transition: background-color var(--t-base) var(--ease) 120ms; /* after a beat, so a quick answer never flashes it */
+}
+
+[data-fill="filled"] > .field-control { --fill-light: color-mix(in srgb, var(--brand) 24%, transparent); }
+[data-fill="filled"] > .field-control::after { animation: fill-pass 700ms var(--ease) calc(var(--fill-i) * 70ms); }
+[data-fill="filled"] > .field-control > :is(input, select) {
+  background-color: color-mix(in srgb, var(--brand-tint) 85%, transparent);
+  animation: fill-write 520ms var(--ease-out) calc(var(--fill-i) * 70ms + 140ms) backwards;
+}
+[data-fill="filled"] > .field-control > :is(input, select):not(:focus-visible) { border-color: var(--brand-soft); }
+@keyframes fill-write { from { color: transparent; letter-spacing: 0.08em; } }
+.fill-spark { animation: fill-spark 480ms cubic-bezier(0.34, 1.56, 0.64, 1) calc(var(--fill-i) * 70ms + 260ms) backwards; }
+@keyframes fill-spark { from { opacity: 0; transform: scale(0.3) rotate(-60deg); } }
+/* The line saying where the details came from lands as the cascade finishes. */
+.fill-note { animation: rise-in 320ms var(--ease-out) 600ms backwards; }
+
+/* An answer that replaces its loading placeholder (a CIBIL check, an income check) rises into place instead of popping in. */
+.arrive { animation: rise-in 320ms var(--ease-out) both; }
+
+/* The credit score dial (pages/enquiry/CreditScore.tsx): the needle swings up from 0, overshooting a little like a real gauge,
+   while the score counts up to meet it; a refreshed score glides there from the old one. */
+.dial-needle {
+  transform: rotate(var(--needle));
+  transition: transform 700ms var(--ease-out);
+  animation: needle-swing 1100ms cubic-bezier(0.34, 1.25, 0.64, 1) 150ms backwards;
+}
+@keyframes needle-swing { from { transform: rotate(0deg); } }
+@property --score { syntax: "<integer>"; inherits: false; initial-value: 0; }
+.score-count {
+  counter-reset: score var(--score);
+  transition: --score 700ms var(--ease-out);
+  animation: score-count 1100ms var(--ease-out) 150ms backwards;
+}
+.score-count::after { content: counter(score); }
+@keyframes score-count { from { --score: 0; } }
+
 /* ----------------------------------------------------------------- footer -- */
 
 .footer {
@@ -824,7 +883,7 @@ html[data-no-cover] .splash { display: none; }
     transition-duration: 0.01ms !important;
   }
   .splash { display: none; }
-  .seal-ring, .brand-sheen, .seal-stamp::after, .skel::after, .shimmer::after { animation: none !important; }
+  .seal-ring, .brand-sheen, .seal-stamp::after, .skel::after, .shimmer::after, [data-fill] > .field-control::after { animation: none !important; }
   .card:hover, .stat-card:hover, .card:active, .stat-card:active, .nav__link:hover { scale: 1; translate: none; }
 }
 

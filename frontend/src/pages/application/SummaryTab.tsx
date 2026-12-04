@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { CheckCircle2, FileText, Loader2 } from 'lucide-react'
 import { openSigned } from '@/pages/application/DocumentsTab'
@@ -8,6 +8,7 @@ import { Field, selectClass } from '@/components/Field'
 import { Pill, StatusPill } from '@/components/StatusPill'
 import { api } from '@/lib/api'
 import { useAction } from '@/lib/useApi'
+import { takeServerValues } from '@/lib/serverValues'
 import { can, useSession } from '@/lib/session'
 import { CREDIT_HISTORY, EMPLOYMENT } from '@/lib/documents'
 import { dateIN, dateTimeIN, inr, months } from '@/lib/format'
@@ -31,7 +32,18 @@ export function SummaryTab({ app, reload }: TabProps) {
   const ntb = a.bank_relationship === 'NTB'
   const initial = Object.fromEntries([...CONTACT, ...IDENTITY].map((k) => [k, (a[k] as string | null) ?? '']))
   const [form, setForm] = useState<Record<string, string>>(initial)
-  useEffect(() => setForm(initial), [app.version])
+  // Just after conversion the server fills the email and address in from the records and the ID proof: they arrive in the
+  // fields the officer has not touched, marked as filled for them (lib/serverValues.ts)
+  const server = useRef(initial)
+  const [filled, setFilled] = useState<string[]>([])
+  useEffect(() => {
+    const was = server.current
+    if (was === initial) return
+    server.current = initial
+    const next = takeServerValues(form, was, initial)
+    setForm(next.form)
+    setFilled((f) => [...f, ...next.filled])
+  }, [JSON.stringify(initial)])
   const [saving, setSaving] = useState(false)
 
   async function save() {
@@ -55,8 +67,8 @@ export function SummaryTab({ app, reload }: TabProps) {
           </div>
           <div className="grid grid-cols-3 gap-4">
             {CONTACT.map((k) => (
-              <Field key={k} label={LABEL[k]} htmlFor={k}>
-                <Input id={k} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
+              <Field key={k} label={LABEL[k]} htmlFor={k} fill={filled.includes(k) ? 'filled' : undefined} order={CONTACT.indexOf(k)}>
+                <Input id={k} value={form[k]} onChange={(e) => { setForm({ ...form, [k]: e.target.value }); setFilled((f) => f.filter((x) => x !== k)) }} />
               </Field>
             ))}
             {ntb && (

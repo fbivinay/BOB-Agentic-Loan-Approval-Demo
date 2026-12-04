@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowRight, Calculator, FileCheck2, XCircle } from 'lucide-react'
+import { ArrowRight, BadgeCheck, Calculator, CheckCircle2, FileCheck2, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { PageHead } from '@/components/PageHead'
@@ -18,7 +18,7 @@ import { dateTimeIN } from '@/lib/format'
 import type { Enquiry } from '@/lib/types'
 import { Indicative } from '@/pages/enquiry/Indicative'
 import { DocumentFields, LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
-import { AiReviewing, IncomeCheckResult, IncomePicker, ReadingRow, isId, type IncomeType } from '@/pages/enquiry/IncomeProof'
+import { AiReviewing, GROUP_TITLE, IncomeCheckResult, IncomePicker, ReadingRow, groupOf, type DocGroup, type IncomeType } from '@/pages/enquiry/IncomeProof'
 
 const loanOf = (e: Enquiry): Loan => {
   const i = e.indicative.inputs
@@ -43,7 +43,7 @@ function Detail() {
   const [loan, setLoan] = useState<Loan | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [rechecking, setRechecking] = useState(false)
-  const [uploading, setUploading] = useState<'income' | 'id' | null>(null)
+  const [uploading, setUploading] = useState<DocGroup | null>(null)
   const [converting, setConverting] = useState(false)  // documents move across and the AI verifies them before the application opens
   useEffect(() => { if (e) setLoan(loanOf(e)) }, [e])
 
@@ -79,29 +79,54 @@ function Detail() {
     return r
   }
 
-  // income proof (false) or ID proof (true): its documents, the problems they show, and an upload
-  const docSection = (id: boolean) => {
-    const docs = e.income_documents.filter((d) => isId(d.doc_type) === id)
-    const problems = id ? docs.flatMap((d) => (d.reading?.problems ?? []).map((p) => `${d.reading?.kind}: ${p}`))
-      : (e.document_problems ?? []).filter((p) => !p.startsWith('PAN card:') && !p.startsWith('Aadhaar (masked):'))
+  const canPass = e.status === 'DRAFT' && can(me, 'document.verify')
+  // one upload section (income proof, PAN card or ID proof): its documents, the problems they show (each can be checked and passed), an upload
+  const docSection = (group: DocGroup) => {
+    const docs = e.income_documents.filter((d) => groupOf(d.doc_type) === group)
+    const problems = (e.problem_items ?? []).filter((p) => p.section === group)
+    const passed = (e.passed_items ?? []).filter((p) => p.section === group)
+    const missing = (e.missing_id ?? []).filter((m) => (m === 'PAN card') === (group === 'pan'))
     return (
       <section className="card space-y-3">
-        <h2 className="section-head">{id ? 'ID proof' : 'Income proof'}</h2>
+        <h2 className="section-head">{GROUP_TITLE[group]}</h2>
         {problems.length > 0 && (
           <Banner tone="problem">
-            <span className="font-medium">{problems.length === 1 ? 'A problem' : `${problems.length} problems`} found:</span>
-            <ul className="mt-1 list-disc pl-5">{problems.map((p) => <li key={p}>{p}</li>)}</ul>
+            <span className="font-medium">{problems.length === 1 ? 'A problem' : `${problems.length} problems`} found. Check against the original and pass it, or ask the customer for a correct copy:</span>
+            <ul className="mt-2 space-y-2">
+              {problems.map((p) => (
+                <li key={`${p.doc_id}-${p.text}`} className="flex flex-wrap items-center justify-between gap-2">
+                  <span>{p.doc_id ? `${p.kind}: ` : ''}{p.text}</span>
+                  {canPass && (
+                    <ReasonDialog trigger={<Button size="sm"><BadgeCheck /> Verify and pass</Button>} title="Verify and pass"
+                      description={`${p.doc_id ? `${p.kind}: ` : ''}${p.text}. Passing it records your name and note; the application takes your decision with it.`}
+                      label="What did you check?" min={10} max={1000} initial="Checked against the original document; the difference is acceptable."
+                      confirmLabel="Verify and pass"
+                      onConfirm={(note) => run(() => api(`/enquiries/${e.id}/problems/pass`, { body: { doc_id: p.doc_id, text: p.doc_id ? null : p.text, note } }),
+                        { ok: 'Checked and passed', onDone: reload })} />
+                  )}
+                </li>
+              ))}
+            </ul>
           </Banner>
         )}
-        {id && !!e.missing_id?.length && <Banner tone="watch">Still required before converting: {e.missing_id.join(' and ')}.</Banner>}
-        {!id && e.indicative.income_check && <IncomeCheckResult check={e.indicative.income_check} customerId={e.applicant.customer_id} />}
+        {passed.length > 0 && (
+          <ul className="space-y-1 text-xs text-muted-foreground">
+            {passed.map((p) => (
+              <li key={`${p.doc_id}-${p.text}`}>
+                <CheckCircle2 className="mr-1 inline size-3.5 text-good" />{p.doc_id ? `${p.kind}: ` : ''}{p.text}. Passed by {p.accepted?.by_name}: “{p.accepted?.note}”
+              </li>
+            ))}
+          </ul>
+        )}
+        {group !== 'income' && missing.length > 0 && <Banner tone="watch">Still required before converting: {missing.join(' and ')}.</Banner>}
+        {group === 'income' && e.indicative.income_check && <IncomeCheckResult check={e.indicative.income_check} customerId={e.applicant.customer_id} />}
         {docs.length > 0
           ? <ul className="divide-y divide-line">{docs.map((d) => <ReadingRow key={d.id} name={d.original_name} reading={d.reading} />)}</ul>
-          : <p className="text-sm text-muted-foreground">{id ? 'No ID proof uploaded yet.' : 'No income proof uploaded yet.'}</p>}
-        {uploading === (id ? 'id' : 'income') && <AiReviewing label={id ? 'the ID proof' : 'the income proof'} />}
+          : <p className="text-sm text-muted-foreground">{{ income: 'No income proof uploaded yet.', pan: 'No PAN card uploaded yet.', id: 'No Aadhaar, driving licence or passport uploaded yet.' }[group]}</p>}
+        {uploading === group && <AiReviewing label={{ income: 'the income proof', pan: 'the PAN card', id: 'the ID proof' }[group]} />}
         {editable && (
-          <IncomePicker id={id} busy={!!uploading} onPick={async (type: IncomeType, file: File) => {
-            setUploading(id ? 'id' : 'income')
+          <IncomePicker group={group} busy={!!uploading} initial={docs[docs.length - 1]?.doc_type} onPick={async (type: IncomeType, file: File) => {
+            setUploading(group)
             await run(() => api(`/enquiries/${e.id}/documents?doc_type=${type}&file_name=${encodeURIComponent(file.name)}`, { method: 'PUT', file }),
               { ok: 'Document read', onDone: reload })
             setUploading(null)
@@ -154,8 +179,9 @@ function Detail() {
       } : undefined} />
 
       {converting && <AiReviewing label="the documents as they move into the application" />}
-      {docSection(false)}
-      {docSection(true)}
+      {docSection('income')}
+      {docSection('pan')}
+      {docSection('id')}
 
       {editable && (
         <section className="card space-y-4">

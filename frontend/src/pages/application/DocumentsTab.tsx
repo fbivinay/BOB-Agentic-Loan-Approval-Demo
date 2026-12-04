@@ -21,9 +21,11 @@ const UPLOAD_STATUSES = ['INTAKE', 'DOCS_PENDING', 'DISCREPANCY']
 const ATTESTATION = 'I have checked every document against the originals and the details match.'
 const PASS_NOTE = 'Checked against the original document; the difference is acceptable.'
 
-// The documents page is split as at the enquiry: ID proof, income proof, and anything else (business or pension proof, supporting papers).
+// The documents page is split as at the enquiry: the PAN card, ID proof (Aadhaar, driving licence or passport), income proof, and anything
+// else (business or pension proof, supporting papers).
 const SECTIONS = [
-  { key: 'id', title: 'ID proof', codes: ['PAN_CARD', 'ADDRESS_PROOF'] },
+  { key: 'pan', title: 'PAN card', codes: ['PAN_CARD'] },
+  { key: 'id', title: 'ID proof: Aadhaar, driving licence or passport', codes: ['ADDRESS_PROOF'] },
   { key: 'income', title: 'Income proof', codes: ['ITR_1Y', 'ITR_2Y', 'BANK_STATEMENT_6M', 'SALARY_SLIPS_3M'] },
   { key: 'other', title: 'Other documents', codes: [] as string[] },
 ] as const

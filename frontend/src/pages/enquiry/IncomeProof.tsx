@@ -15,16 +15,18 @@ export const INCOME_TYPES = [
   { code: 'BANK_STATEMENT', label: 'Bank statement' },
   { code: 'PAN_CARD', label: 'PAN card' },
   { code: 'AADHAAR_MASKED', label: 'Aadhaar (masked)' },
-  { code: 'PASSPORT', label: 'Passport' },
   { code: 'DRIVING_LICENCE', label: 'Driving licence' },
+  { code: 'PASSPORT', label: 'Passport' },
 ] as const
 export type IncomeType = (typeof INCOME_TYPES)[number]['code']
-/** The ID proof section: the PAN card (required) and one of masked Aadhaar, passport or driving licence (required). The rest is income proof. */
-export const SECOND_ID = ['AADHAAR_MASKED', 'PASSPORT', 'DRIVING_LICENCE']
-export const isId = (code: string) => code === 'PAN_CARD' || SECOND_ID.includes(code)
-/** What ID proof is still missing, from the kinds uploaded or chosen (the same rule the server applies before conversion). */
+/** Three upload sections, each required: income proof, the PAN card, and ID proof (one of masked Aadhaar, driving licence or passport). */
+export type DocGroup = 'income' | 'pan' | 'id'
+export const SECOND_ID = ['AADHAAR_MASKED', 'DRIVING_LICENCE', 'PASSPORT']
+export const groupOf = (code: string): DocGroup => (code === 'PAN_CARD' ? 'pan' : SECOND_ID.includes(code) ? 'id' : 'income')
+export const GROUP_TITLE: Record<DocGroup, string> = { income: 'Income proof', pan: 'PAN card', id: 'ID proof: Aadhaar, driving licence or passport' }
+/** What is still missing of the PAN card and ID proof, from the kinds uploaded or chosen (the same rule the server applies before conversion). */
 export const missingId = (kinds: string[]) => [...(kinds.includes('PAN_CARD') ? [] : ['PAN card']),
-  ...(kinds.some((k) => SECOND_ID.includes(k)) ? [] : ['Aadhaar, passport or driving licence'])]
+  ...(kinds.some((k) => SECOND_ID.includes(k)) ? [] : ['Aadhaar, driving licence or passport'])]
 
 /** What the AI read from one income document: just the main information. */
 export function ReadingRow({ name, reading }: { name: string; reading: IncomeReading | null }) {
@@ -47,32 +49,37 @@ export function ReadingRow({ name, reading }: { name: string; reading: IncomeRea
         <span className="block text-xs text-muted-foreground">
           {reading.name ?? 'No name found'}
           {reading.name_matches === true && <CheckCircle2 className="ml-1 inline size-3 text-good" />}
-          {reading.name_matches === false && <span className="text-problem"> · name differs from the customer's</span>}
+          {reading.name_matches === false && <span className={reading.accepted ? 'text-muted-foreground' : 'text-problem'}> · name differs from the customer's</span>}
           {reading.issuer && ` · ${reading.issuer}`}
           {reading.monthly_income && ` · ${reading.basis}`}
           {reading.emi_per_month && ` · EMIs paid ${inr(reading.emi_per_month)} a month`}
         </span>
-        {reading.problems?.map((p) => <span key={p} className="block text-xs font-medium text-problem"><AlertTriangle className="mr-1 inline size-3" />{p}</span>)}
+        {reading.problems?.map((p) => reading.accepted
+          ? <span key={p} className="block text-xs text-muted-foreground"><CheckCircle2 className="mr-1 inline size-3 text-good" />{p}: passed by {reading.accepted.by_name}</span>
+          : <span key={p} className="block text-xs font-medium text-problem"><AlertTriangle className="mr-1 inline size-3" />{p}</span>)}
         <span className="block text-xs text-muted-foreground">{reading.read_how} · {name}</span>
       </span>
     </li>
   )
 }
 
-/** Choose the kind of document (income proof, or ID proof with `id`) and the file. */
-export function IncomePicker({ onPick, busy, id }: { onPick: (type: IncomeType, file: File) => void; busy?: boolean; id?: boolean }) {
-  const kinds = INCOME_TYPES.filter((t) => isId(t.code) === !!id)
-  const [type, setType] = useState<IncomeType>(id ? 'PAN_CARD' : 'SALARY_SLIP')
+/** Choose the kind of document within one section (income proof, PAN card or ID proof) and the file. Starts on `initial`: the kind last
+ * chosen. The PAN card section has one kind, so it has no choice to make. */
+export function IncomePicker({ onPick, busy, group = 'income', initial }: { onPick: (type: IncomeType, file: File) => void; busy?: boolean; group?: DocGroup; initial?: string }) {
+  const kinds = INCOME_TYPES.filter((t) => groupOf(t.code) === group)
+  const [type, setType] = useState<IncomeType>(kinds.find((k) => k.code === initial)?.code ?? (group === 'income' ? 'SALARY_SLIP' : kinds[0].code))
   const input = useRef<HTMLInputElement>(null)
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <select className={`${selectClass} w-56`} value={type} onChange={(e) => setType(e.target.value as IncomeType)} disabled={busy} aria-label="Kind of document">
-        {kinds.map((t) => <option key={t.code} value={t.code}>{t.label}</option>)}
-      </select>
+      {kinds.length > 1 && (
+        <select className={`${selectClass} w-56`} value={type} onChange={(e) => setType(e.target.value as IncomeType)} disabled={busy} aria-label="Kind of document">
+          {kinds.map((t) => <option key={t.code} value={t.code}>{t.label}</option>)}
+        </select>
+      )}
       <input ref={input} type="file" accept=".pdf,.png,.jpg,.jpeg" className="hidden"
         onChange={(e) => { const f = e.target.files?.[0]; if (f) onPick(type, f); e.target.value = '' }} />
       <Button variant="outline" onClick={() => input.current?.click()} disabled={busy}>
-        {busy ? <Loader2 className="animate-spin" /> : <Upload />} Upload
+        {busy ? <Loader2 className="animate-spin" /> : <Upload />} {group === 'pan' ? 'Upload PAN card' : 'Upload'}
       </Button>
     </div>
   )
@@ -103,7 +110,7 @@ export async function openStatement(customerId: string) {
 export function IncomeCheckResult({ check, customerId }: { check: IncomeCheck; customerId?: string | null }) {
   const [tone, label] = VERDICT[check.verdict]
   return (
-    <div className="space-y-2 rounded-lg border border-border px-3 py-2.5">
+    <div className="arrive space-y-2 rounded-lg border border-border px-3 py-2.5">
       <div className="flex items-start justify-between gap-3">
         <p className="flex flex-wrap items-center gap-2 text-sm"><Pill tone={tone}>{label}</Pill><span className="text-ink-2">{check.text}</span></p>
         {customerId && check.months > 0 && (
