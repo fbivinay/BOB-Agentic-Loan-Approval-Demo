@@ -104,7 +104,7 @@ AADHAAR_IN_TEXT = re.compile(r"(?<![\dX])(?<![\dX][ -])[2-9]\d{3}[ -]\d{4}[ -]\d
 
 
 # on an identity document: the same number with any spacing or none; only one whose check digit is right counts
-AADHAAR_ANY_SPACING = re.compile(r"(?<![\dX])(?<![\dX][ -])[2-9](?:[\s.-]{0,3}\d){11}(?![ .-]{0,3}\d)")  # digits on the next line are another value
+AADHAAR_ANY_SPACING = re.compile(r"(?<![\dX])(?<![\dX][ -])(?=([2-9](?:[\s.-]{0,3}\d){11})(?![ .-]{0,3}\d))")  # digits on the next line are another value
 AADHAAR_REMOVED = "[AADHAAR-REMOVED]"
 ID_DOCUMENTS = ("PAN_CARD", "AADHAAR_MASKED", "PASSPORT", "VOTER_ID", "DRIVING_LICENCE")
 
@@ -128,7 +128,13 @@ def blank_aadhaar(text: str | None, identity: bool = False) -> str:
     document, where the number also counts without the usual spacing (elsewhere that could be an account number)."""
     text = AADHAAR_IN_TEXT.sub(AADHAAR_REMOVED, text or "")
     if identity or re.search(r"aadhaar|aadhar|uidai", text, re.I):
-        text = AADHAAR_ANY_SPACING.sub(lambda m: AADHAAR_REMOVED if verhoeff_ok(re.sub(r"\D", "", m.group(0))) else m.group(0), text)
+        # every starting point is tried (the pattern only looks ahead), so a year on the line above never hides the number after it
+        spans = [m.span(1) for m in AADHAAR_ANY_SPACING.finditer(text) if verhoeff_ok(re.sub(r"\D", "", m.group(1)))]
+        out, at = "", 0
+        for start, end in spans:
+            out += text[at:start] + (AADHAAR_REMOVED if end > at else "")
+            at = max(at, end)
+        text = out + text[at:]
     return text
 
 
