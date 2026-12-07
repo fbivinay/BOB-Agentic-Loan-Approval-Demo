@@ -933,7 +933,18 @@ html[data-no-cover] .splash { display: none; }
 .mail-step[data-state="active"] .mail-step__line::before {
   content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 20%, var(--brand), transparent 80%); animation: mail-flow 1.4s ease-in-out infinite;
 }
+/* the loading ring: a brand arc spinning round the step in progress */
+.mail-step[data-state="active"] .mail-step__dot::after {
+  content: ""; position: absolute; inset: -6px; border-radius: inherit; border: 2px solid transparent;
+  border-top-color: var(--brand); border-right-color: var(--brand); animation: mail-spin 0.9s linear infinite;
+}
+@keyframes mail-spin { to { transform: rotate(360deg); } }
+@keyframes mail-fade { 0%, 100% { opacity: 1; } 50% { opacity: 0.55; } }
 @keyframes mail-ripple { from { transform: scale(1); opacity: 0.45; } to { transform: scale(1.8); opacity: 0; } }
 @keyframes mail-float { 0%, 100% { transform: translateY(1px); } 50% { transform: translateY(-2px); } }
 @keyframes mail-flow { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
-@media (prefers-reduced-motion: reduce) { .mail-step *, .mail-step *::before { animation: none !important; } }
+/* reduced motion: nothing moves; the step in progress fades gently instead */
+@media (prefers-reduced-motion: reduce) {
+  .mail-step *, .mail-step *::before, .mail-step *::after { animation: none !important; }
+  .mail-step[data-state="active"] .mail-step__dot { animation: mail-fade 1.6s ease-in-out infinite !important; }
+}

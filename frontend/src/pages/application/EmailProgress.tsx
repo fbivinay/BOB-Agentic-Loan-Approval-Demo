@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, FileText, MailCheck, Send, X, type LucideIcon } from 'lucide-react'
 import { useApi } from '@/lib/useApi'
 import { cn } from '@/lib/utils'
@@ -11,16 +11,23 @@ const STAGE_MS = 1400  // each step shows at least this long just after the acti
 const FRESH_MS = 90_000
 
 /** Emails often go out and are delivered within a second or two, faster than the page re-reads. Just after the action
- *  (`since` under 90 s ago), walk the steps on screen from `from` to `end`, one per STAGE_MS, so the journey is visible.
- *  Returns the step being shown, or `end` once caught up (or when the action is old). */
-export function useStaged(end: number, since: string | undefined, from = 1): number {
-  const [shown, setShown] = useState(() => (since && Date.now() - Date.parse(since) < FRESH_MS ? Math.min(from, end) : end))
+ *  (`since` under 90 s ago), walk the steps on screen from `from` to `end`, one per STAGE_MS, so the journey is visible,
+ *  and bring the card into view once (it sits below the buttons). `shown`: the step being shown, `end` once caught up. */
+export function useStaged(end: number, since: string | undefined, from = 1) {
+  const [justNow] = useState(() => !!since && Date.now() - Date.parse(since) < FRESH_MS)
+  const [shown, setShown] = useState(() => (justNow ? Math.min(from, end) : end))
   useEffect(() => {
     if (shown >= end) return
     const id = window.setTimeout(() => setShown((n) => n + 1), STAGE_MS)
     return () => window.clearTimeout(id)
   }, [shown, end])
-  return Math.min(shown, end)
+  const scrolled = useRef(false)
+  const cardRef = useCallback((el: HTMLElement | null) => {
+    if (!el || !justNow || scrolled.current) return
+    scrolled.current = true
+    el.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'nearest' })
+  }, [justNow])
+  return { shown: Math.min(shown, end), cardRef }
 }
 
 const moving = (p: SanctionPack) => p.state === 'PENDING' || (emailMoving(p.decision_email) && !p.decision_email?.last_error)
@@ -36,7 +43,7 @@ export function EmailProgress({ app, reload }: TabProps) {
   const real = !e ? 1 : declined ? (e.status === 'DELIVERED' ? 3 : SENT.includes(e.status) ? 2 : 1)
     : (e.status === 'DELIVERED' ? 4 : SENT.includes(e.status) ? 3 : 2)
   // only right after the decision itself: once sanctioned or disbursed, the email is old news
-  const shown = useStaged(real, ['APPROVED', 'DECLINED'].includes(app.status) ? app.updated_at : undefined)
+  const { shown, cardRef } = useStaged(real, ['APPROVED', 'DECLINED'].includes(app.status) ? app.updated_at : undefined)
   if (!p || (!e && p.state !== 'PENDING' && p.state !== 'FAILED')) return null
 
   const failed = e ? ['FAILED', 'BOUNCED', 'COMPLAINED'].includes(e.status) : p.state === 'FAILED'
@@ -60,7 +67,7 @@ export function EmailProgress({ app, reload }: TabProps) {
 
   return (
     <>
-      <section className="card arrive space-y-4">
+      <section ref={cardRef} className="card arrive space-y-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="section-head">{declined ? 'Decline email' : 'Approval email'}</h2>
           <p key={line} role="status" className={cn('arrive text-sm', failed ? 'text-problem' : at < 0 ? 'text-good' : 'text-ink-2')}>{line}</p>

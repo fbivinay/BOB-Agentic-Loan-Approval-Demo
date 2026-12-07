@@ -28,7 +28,7 @@ function ConfirmationEmail({ e, releasedAt }: { e: NonNullable<DisbursementView[
   ]
   const real = steps.findIndex((s) => !s.done)
   const end = real < 0 ? steps.length : real
-  const shown = useStaged(end, releasedAt)  // just released: walk from "Email sent" to where the email really is
+  const { shown, cardRef } = useStaged(end, releasedAt)  // just released: walk from "Email sent" to where the email really is
   const staging = shown < end
   const at = staging ? shown : real
   const line = staging ? (shown === 1 ? 'Sending the confirmation email…' : 'Email sent, waiting for delivery…')
@@ -36,7 +36,7 @@ function ConfirmationEmail({ e, releasedAt }: { e: NonNullable<DisbursementView[
     : sent ? (live ? 'Email sent, waiting for delivery…' : 'Email sent.')
     : live ? 'Sending the confirmation email…' : 'The email is waiting and will be sent automatically.'
   return (
-    <section className="card arrive space-y-4">
+    <section ref={cardRef} className="card arrive space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="section-head">Disbursement confirmation email</h2>
         <p key={line} role="status" className={cn('arrive text-sm', failed ? 'text-problem' : at < 0 ? 'text-good' : 'text-ink-2')}>{line}</p>
