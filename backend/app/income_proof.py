@@ -169,35 +169,50 @@ def problem_items(docs: list[dict]) -> tuple[list[dict], list[dict]]:
     return open_, passed
 
 
-def cross_check(docs: list[dict]) -> list[str]:
-    """Problems across documents: each kind of income proof against the bank statement's income credits. Salary slips (net pay) and the
-    pension should agree with them; the latest ITR is income before tax, so it is flagged only when well above them. And a bank statement
-    that covers fewer than 6 months (several statements are added up)."""
+def mismatches(docs: list[dict]) -> list[tuple[str, Decimal, str]]:
+    """Each kind of income proof that disagrees with the bank statement's income credits, as (problem, the lower income, its source).
+    Salary slips (net pay) and the pension should agree with them; the latest ITR is income before tax, so it is flagged only when well
+    above them."""
     def avg(kind):
         v = [Decimal(d["reading"]["monthly_income"]) for d in docs if d["doc_type"] == kind and (d.get("reading") or {}).get("monthly_income")]
         return sum(v) / len(v) if v else None
     itrs = [d["reading"] for d in docs if d["doc_type"] == "ITR" and (d.get("reading") or {}).get("monthly_income")]
     itr = Decimal(max(itrs, key=lambda r: r.get("period") or "")["monthly_income"]) if itrs else None
     statement, out = avg("BANK_STATEMENT"), []
-    months = [d["reading"]["months"] for d in docs if d["doc_type"] == "BANK_STATEMENT" and (d.get("reading") or {}).get("months")]
-    if months and sum(months) < STATEMENT_MONTHS:  # ponytail: overlapping statements count twice; compare the actual months if that matters
-        out.append(f"Bank statement covers {sum(months)} month{'s' if sum(months) > 1 else ''}, {STATEMENT_MONTHS} are required")
-    for what, income in (("Salary slips show", avg("SALARY_SLIP")), ("Pension proof shows", avg("PENSION_ORDER")), ("Income tax return shows", itr)):
+    for kind, what, income in (("SALARY_SLIP", "Salary slips show", avg("SALARY_SLIP")), ("PENSION_ORDER", "Pension proof shows", avg("PENSION_ORDER")),
+                               ("ITR", "Income tax return shows", itr)):
         if not income or not statement:
             continue
         diff = (income - statement) * 100 / statement
-        if (diff > ITR_MISMATCH_PERCENT) if income is itr else (abs(diff) > MISMATCH_PERCENT):
-            out.append(f"{what} {income:,.0f} a month, the bank statement's credits {statement:,.0f}: {abs(diff):.0f}% {'higher' if diff > 0 else 'lower'}")
+        if (diff > ITR_MISMATCH_PERCENT) if kind == "ITR" else (abs(diff) > MISMATCH_PERCENT):
+            text = f"{what} {income:,.0f} a month, the bank statement's credits {statement:,.0f}: {abs(diff):.0f}% {'higher' if diff > 0 else 'lower'}"
+            out.append((text, min(income, statement).quantize(Decimal("1")), LABEL[kind if diff < 0 else "BANK_STATEMENT"]))
     return out
+
+
+def cross_check(docs: list[dict]) -> list[str]:
+    """Problems across documents: income proof that disagrees with the bank statement, and a statement that covers fewer than 6 months
+    (several statements are added up). Each must be checked and passed by a person before the enquiry becomes an application."""
+    months = [d["reading"]["months"] for d in docs if d["doc_type"] == "BANK_STATEMENT" and (d.get("reading") or {}).get("months")]
+    # ponytail: overlapping statements count twice; compare the actual months if that matters
+    short = [f"Bank statement covers {sum(months)} month{'s' if sum(months) > 1 else ''}, {STATEMENT_MONTHS} are required"] if months and sum(months) < STATEMENT_MONTHS else []
+    return short + [text for text, _, _ in mismatches(docs)]
+
+
+def open_mismatches(docs: list[dict]) -> list[tuple[str, Decimal, str]]:
+    """The mismatches no one has passed yet."""
+    passed = {a["text"] for d in docs for a in (d.get("reading") or {}).get("accepted_checks", [])}
+    return [m for m in mismatches(docs) if m[0] not in passed]
 
 
 def document_income(docs: list[dict]) -> tuple[Decimal | None, str | None]:
     """The monthly income the enquiry uses, in the order the bank checks it: the latest ITR, then salary slips (their average), then the
-    bank statement, then the pension order. From the AI's reading: unverified."""
+    bank statement, then the pension order. While documents disagree and no one has passed it, the lowest of those figures. From the AI's
+    reading: unverified."""
     read = [d for d in docs if (d.get("reading") or {}).get("monthly_income")]
     for kind in ("ITR", "SALARY_SLIP", "BANK_STATEMENT", "PENSION_ORDER"):
         found = [Decimal(d["reading"]["monthly_income"]) for d in read if d["doc_type"] == kind]
         if found:
             value = found[-1] if kind in ("ITR", "PENSION_ORDER") else (sum(found) / len(found)).quantize(Decimal("1"))
-            return value, LABEL[kind]
+            return min([(value, LABEL[kind])] + [m[1:] for m in open_mismatches(docs)], key=lambda x: x[0])
     return None, None

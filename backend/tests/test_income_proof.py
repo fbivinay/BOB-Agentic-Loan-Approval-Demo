@@ -30,10 +30,10 @@ def test_a_different_name_is_flagged_and_initials_are_fine():
 
 
 def test_the_enquiry_uses_the_itr_then_slips_then_the_statement():
-    docs = [{"doc_type": "BANK_STATEMENT", "reading": {"monthly_income": "50000"}},
+    docs = [{"doc_type": "BANK_STATEMENT", "reading": {"monthly_income": "58000"}},
             {"doc_type": "SALARY_SLIP", "reading": {"monthly_income": "60000"}}, {"doc_type": "SALARY_SLIP", "reading": {"monthly_income": "62000"}}]
     assert ip.document_income(docs) == (D("61000"), "Salary slip")
-    assert ip.document_income(docs + [{"doc_type": "ITR", "reading": {"monthly_income": "90000"}}]) == (D("90000"), "Income tax return")
+    assert ip.document_income(docs + [{"doc_type": "ITR", "reading": {"monthly_income": "70000"}}]) == (D("70000"), "Income tax return")
     assert ip.document_income([{"doc_type": "ITR", "reading": {"not_read": "budget"}}]) == (None, None)
 
 
@@ -56,6 +56,16 @@ def test_cross_check_slips_against_statement():
     # the ITR is income before tax: 15% above the credits is usual, 55% is not; below them is fine (expenses)
     assert ip.cross_check([doc("ITR", "57500"), doc("BANK_STATEMENT", "50000")]) == ip.cross_check([doc("ITR", "30000"), doc("BANK_STATEMENT", "50000")]) == []
     assert ip.cross_check([doc("ITR", "77500"), doc("BANK_STATEMENT", "50000")])[0].endswith("55% higher")
+
+
+def test_while_documents_disagree_the_lower_income_is_used_until_passed():
+    doc = lambda t, v, **k: {"doc_type": t, "reading": {"monthly_income": v, **k}}  # noqa: E731
+    assert ip.document_income([doc("SALARY_SLIP", "54000"), doc("BANK_STATEMENT", "39859")]) == (D("39859"), "Bank statement")
+    assert ip.document_income([doc("SALARY_SLIP", "30000"), doc("BANK_STATEMENT", "50000")]) == (D("30000"), "Salary slip")
+    assert ip.document_income([doc("ITR", "77500"), doc("BANK_STATEMENT", "50000")]) == (D("50000"), "Bank statement")
+    slip = doc("SALARY_SLIP", "54000")
+    text = ip.cross_check([slip, doc("BANK_STATEMENT", "39859")])[0]
+    assert ip.document_income([slip, doc("BANK_STATEMENT", "39859", accepted_checks=[{"text": text}])]) == (D("54000"), "Salary slip")
 
 
 def test_missing_id():

@@ -83,6 +83,9 @@ function Detail() {
 
   // display only: the stored text is what a pass is matched on, so it stays as it was
   const say = (text: string) => text.replace("the bank statement's credits", "the bank statement's monthly average is")
+  // an income difference (or a short statement) is checked by a person before the enquiry becomes an application
+  const unchecked = (e.problem_items ?? []).some((p) => !p.doc_id)
+  const cannotConvert = e.missing_id?.length ? `Upload first: ${e.missing_id.join(' and ')}` : unchecked ? 'Check the income proof first: Verify and pass' : undefined
   const canPass = e.status === 'DRAFT' && can(me, 'document.verify')
   // one upload section (income proof, PAN card or ID proof): its documents, the problems they show (each can be checked and passed), an upload
   const docSection = (group: DocGroup) => {
@@ -123,6 +126,7 @@ function Detail() {
             ))}
           </ul>
         )}
+        {group === 'income' && editable && unchecked && <Banner tone="watch">Verify and pass this before converting.</Banner>}
         {missing.length > 0 && <Banner tone="watch">Still required before converting: {missing.join(' and ')}.</Banner>}
         {group === 'income' && e.indicative.income_check && <IncomeCheckResult check={e.indicative.income_check} customerId={e.applicant.customer_id} />}
         {docs.length > 0
@@ -166,7 +170,7 @@ function Detail() {
               confirmLabel="Close enquiry"
               onConfirm={(reason) => run(() => api(`/enquiries/${e.id}/close`, { body: { expected_version: e.version, reason } }), { ok: 'Enquiry closed', onDone: reload })} />
             {can(me, 'application.intake') && (
-              <ConfirmDialog trigger={<Button disabled={!!e.missing_id?.length} title={e.missing_id?.length ? `Upload first: ${e.missing_id.join(' and ')}` : undefined}><FileCheck2 /> Convert to application</Button>} title="Convert to a formal application"
+              <ConfirmDialog trigger={<Button disabled={!!cannotConvert} title={cannotConvert}><FileCheck2 /> Convert to application</Button>} title="Convert to a formal application"
                 body={<p>The customer has chosen to apply formally. This creates the application; documents, checks and assessment start from intake.</p>}
                 confirmLabel="Create application" onConfirm={convert} />
             )}

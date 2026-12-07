@@ -192,12 +192,27 @@ def known_codes(rs) -> set[str]:
     return {d["code"] for d in rs.param("documents.required", "ETB_EST").value}
 
 
+def with_documents(inputs: dict, docs: list[dict]) -> dict:
+    """The enquiry's inputs with the income its documents show, and whether they disagree (then the lower income is used)."""
+    income, source = income_proof.document_income(docs)
+    return dict(inputs) | {"document_income": str(income) if income is not None else None, "document_income_source": source,
+                           "income_mismatch": bool(income_proof.open_mismatches(docs))}
+
+
+def income_of(inputs: dict) -> Decimal | None:
+    """The declared income, else the documents'; the lower of the two while the documents disagree."""
+    declared, read = (Decimal(inputs.get(k) or 0) or None for k in ("declared_net_income", "document_income"))
+    return min(declared, read) if declared and read and inputs.get("income_mismatch") else declared or read
+
+
 def compute(rs, applicant: dict, inputs: dict, today: date) -> dict:
     est = _compute(rs, applicant, inputs, today)
     est["income_check"] = inputs.get("income_check")
     if not inputs.get("declared_net_income") and inputs.get("document_income"):
         est["notes"].insert(0, f"Income read by AI from the {inputs['document_income_source'].lower()}: {Decimal(inputs['document_income']):,.0f} a month. "
                                "It is checked against the document at the application.")
+    if inputs.get("income_mismatch"):
+        est["notes"].append("The income documents do not match, so the lower income is used until someone checks them.")
     return est
 
 
@@ -208,7 +223,7 @@ def _compute(rs, applicant: dict, inputs: dict, today: date) -> dict:
         raise HTTPException(422, f"unknown document codes: {sorted(unknown)}")
     est = indicative.estimate(rs, indicative.EnquiryInput(
         bank_relationship=applicant["bank_relationship"], declared_credit_history=inputs["declared_credit_history"],
-        date_of_birth=applicant["date_of_birth"], employment_type=applicant["employment_type"], declared_net_income=Decimal(inputs.get("declared_net_income") or inputs.get("document_income") or 0) or None,
+        date_of_birth=applicant["date_of_birth"], employment_type=applicant["employment_type"], declared_net_income=income_of(inputs),
         other_lender_emi=Decimal(inputs.get("other_lender_emi") or 0), requested_amount=Decimal(inputs["requested_amount"]), requested_tenure_months=int(inputs["requested_tenure_months"]),
         as_of=today, bob_emi_total=Decimal(f["bob_emi_total"]) if f else None, observed_income=Decimal(f["observed_income"]) if f.get("observed_income") else None,
         observed_income_months=f.get("observed_income_months"), kyc_current=bool(f.get("kyc_current")),
@@ -486,7 +501,7 @@ def update_enquiry(enquiry_id: UUID, body: EnquiryUpdate, staff: Staff = Depends
         inputs["declared_net_income"] = str(body.declared_net_income)
     if not inputs.get("income_credited_here") and "income_check" in row["indicative"]["inputs"]:
         inputs["declared_net_income"] = None  # the declaration goes with the tick (enquiries from before the tick keep theirs)
-    inputs = with_statement(conn, inputs, row["customer_id"] if row["bank_relationship"] == "ETB" else None, rs, today)
+    inputs = with_statement(conn, with_documents(inputs, row["income_documents"]), row["customer_id"] if row["bank_relationship"] == "ETB" else None, rs, today)
     est = compute(rs, row, inputs, today)
     with staff_tx(conn, staff.user_id, staff.role):
         done = conn.execute("UPDATE enquiries SET indicative = %s, docs_checklist = %s, requested_amount = %s, requested_tenure_months = %s, version = version + 1, updated_at = now() "
@@ -510,7 +525,7 @@ def recheck_credit(enquiry_id: UUID, body: Recheck, staff: Staff = Depends(requi
     credit = credit_for(conn, lakehouse, today, row)
     if credit is None:
         raise HTTPException(503, "The credit score could not be checked: the credit records are unavailable or the PAN does not match them. Try again shortly.")
-    inputs = with_credit(dict(row["indicative"]["inputs"]), credit)
+    inputs = with_credit(with_documents(row["indicative"]["inputs"], row["income_documents"]), credit)
     inputs["documents_available"] = sorted(set(inputs["documents_available"]) & known_codes(rs))
     est = compute(rs, row, inputs, today)
     with staff_tx(conn, staff.user_id, staff.role):
@@ -570,9 +585,8 @@ def save_income_proof(conn, storage, deps, staff: Staff, enquiry_id: UUID, doc_t
     doc_id = uuid4()
     path = f"enquiries/{enquiry_id}/{doc_id}.{ext}"
     docs = [*row["income_documents"], {"doc_type": doc_type, "reading": reading}]
-    income, source = income_proof.document_income(docs)
     rs = active_rule_set(conn)
-    inputs = dict(row["indicative"]["inputs"]) | {"document_income": str(income) if income is not None else None, "document_income_source": source}
+    inputs = with_documents(row["indicative"]["inputs"], docs)
     inputs["documents_available"] = sorted((set(inputs["documents_available"]) & known_codes(rs)) | {income_proof.REQUIREMENT[doc_type]})
     est = compute(rs, row, inputs, today)
     stored = False
@@ -601,17 +615,19 @@ def save_income_proof(conn, storage, deps, staff: Staff, enquiry_id: UUID, doc_t
 
 
 @router.post("/enquiries/{enquiry_id}/problems/pass")
-def pass_problem(enquiry_id: UUID, body: PassProblem, staff: Staff = Depends(require_permission("document.verify")), conn=Depends(get_conn)):
+def pass_problem(enquiry_id: UUID, body: PassProblem, staff: Staff = Depends(require_permission("document.verify")), conn=Depends(get_conn),
+                 today: date = Depends(get_today)):
     """Verify and pass at the enquiry: a person checked a flagged document (or the income difference across the documents) against the
     original and accepts it. Kept with the person's name and note; the problem no longer counts as open, and when the enquiry becomes an
-    application the person's decision verifies the application's copy of that document too."""
+    application the person's decision verifies the application's copy of that document too. Passing an income difference works the estimate
+    out again, with the income as first read."""
     from datetime import datetime, timezone
 
     row = load(conn, enquiry_id)
     if row["status"] != "DRAFT":
         raise HTTPException(409, f"Problems can be passed only on a DRAFT enquiry (this one is {row['status']})")
     stamp = {"by": str(staff.user_id), "by_name": staff.full_name, "at": datetime.now(timezone.utc).isoformat(), "note": body.note.strip()}
-    docs = row["income_documents"]
+    docs, rs = row["income_documents"], active_rule_set(conn)
     with staff_tx(conn, staff.user_id, staff.role):
         if body.doc_id is not None:
             d = next((d for d in docs if d["id"] == body.doc_id), None)
@@ -626,6 +642,13 @@ def pass_problem(enquiry_id: UUID, body: PassProblem, staff: Staff = Depends(req
             statement = [d for d in docs if d["doc_type"] == "BANK_STATEMENT"][-1]
             conn.execute("UPDATE enquiry_documents SET reading = jsonb_set(reading, '{accepted_checks}', coalesce(reading -> 'accepted_checks', '[]'::jsonb) || %s::jsonb) "
                          "WHERE id = %s", (json.dumps([stamp | {"text": body.text}]), statement["id"]))
+            statement["reading"] = statement["reading"] | {"accepted_checks": [*statement["reading"].get("accepted_checks", []), {"text": body.text}]}
+            inputs = with_documents(row["indicative"]["inputs"], docs)
+            inputs["documents_available"] = sorted(set(inputs["documents_available"]) & known_codes(rs))
+            est = compute(rs, row, inputs, today)
+            if conn.execute("UPDATE enquiries SET indicative = %s, docs_checklist = %s, version = version + 1, updated_at = now() WHERE id = %s AND status = 'DRAFT' "
+                            "AND version = %s RETURNING id", (json.dumps(est), json.dumps(est["documents"]), enquiry_id, row["version"])).fetchone() is None:
+                raise HTTPException(409, "The enquiry changed since you opened it. Reload it and try again.")
     return view(load(conn, enquiry_id))
 
 
@@ -700,10 +723,13 @@ def convert_enquiry(enquiry_id: UUID, body: Convert, background: BackgroundTasks
             raise HTTPException(409, f"This enquiry is already {row['status']}")
         if row["version"] != body.expected_version:
             raise HTTPException(409, "The enquiry changed since you opened it. Reload it and try again.")
-        job = conn.execute("SELECT employment_type FROM applicants WHERE id = %s", (row["applicant_id"],)).fetchone()["employment_type"]
-        missing = income_proof.missing_id(conn.execute("SELECT doc_type FROM enquiry_documents WHERE enquiry_id = %s", (enquiry_id,)).fetchall(), job)
+        full = load(conn, enquiry_id)
+        missing = income_proof.missing_id(full["income_documents"], full["employment_type"])
         if missing:
             raise HTTPException(409, f"Upload the required documents first: {' and '.join(missing)}.")
+        unchecked = [p["text"] for p in income_proof.problem_items(full["income_documents"])[0] if p["doc_id"] is None]
+        if unchecked:
+            raise HTTPException(409, f"Check the income proof and choose Verify and pass first. {'. '.join(unchecked)}.")
         ind = row["indicative"]
         rate_bp = int(round(Decimal(ind["rate_range_percent"][1]) * 100))  # requested at the top of the indicative range, confirmed at assessment
         inp = ind["inputs"]  # the draft's declared figures are frozen onto the application

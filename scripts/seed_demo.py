@@ -343,6 +343,9 @@ def run_application(d: Desk, c: dict, customers: dict, docs: dict) -> None:
         for dt, fname, data in files:
             e = d.call(who, "PUT", f"/enquiries/{e['id']}/documents", headers={"Content-Type": MIME[fname.rsplit(".", 1)[1]]}, content=data,
                        params={"doc_type": dt, "file_name": fname})
+        for p in e.get("problem_items", []):  # an income difference must be checked by a person before converting
+            if p["doc_id"] is None:
+                e = d.call(who, "POST", f"/enquiries/{e['id']}/problems/pass", json={"text": p["text"], "note": "Checked against the original documents at the branch; the difference is explained."})
         conv = d.call(who, "POST", f"/enquiries/{e['id']}/convert", json={"expected_version": e["version"], "confirm": True})
         c["app_id"] = conv["application_id"]
     aid = c["app_id"]

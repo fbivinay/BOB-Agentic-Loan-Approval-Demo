@@ -166,6 +166,24 @@ def test_a_self_employed_enquiry_converts_only_with_the_itr_and_a_pension_order_
     assert e["missing_id"] == [] and go().status_code == 201
 
 
+def test_an_income_mismatch_uses_the_lower_income_and_blocks_conversion_until_passed(api, env, files):
+    lo = api.as_("LOAN_OFFICER")
+    e = id_proof(lo, create(lo, customer_id="BOB-C0027").json())
+    r = lo.put(f"/enquiries/{e['id']}/documents", params={"doc_type": "SALARY_SLIP", "file_name": "s.pdf"}, content=b"%PDF-1.4 slip %%EOF", headers={"Content-Type": "application/pdf"})
+    for kind, reading in (("SALARY_SLIP", {"monthly_income": "54000"}), ("BANK_STATEMENT", {"monthly_income": "39859", "months": 6})):
+        env["admin"].execute("UPDATE enquiry_documents SET reading = %s::jsonb WHERE enquiry_id = %s AND doc_type = %s", (json.dumps(reading), e["id"], kind))
+    e = lo.patch(f"/enquiries/{e['id']}", json={"expected_version": r.json()["version"], "requested_amount": "200000"}).json()
+    assert e["indicative"]["income_used"] == "39859" and any("lower income" in n for n in e["indicative"]["notes"])
+    go = lambda: lo.post(f"/enquiries/{e['id']}/convert", json={"expected_version": e["version"], "confirm": True})  # noqa: E731
+    r = go()
+    assert r.status_code == 409 and "Verify and pass" in r.json()["detail"]
+    r = lo.post(f"/enquiries/{e['id']}/problems/pass", json={"text": e["problem_items"][0]["text"], "note": "Arrears explained by the employer's letter."})
+    assert r.status_code == 200, r.text
+    e = r.json()
+    assert e["indicative"]["income_used"] == "54000" and e["problem_items"] == [] and not any("lower income" in n for n in e["indicative"]["notes"])
+    assert go().status_code == 201
+
+
 def test_new_to_bank_enquiry_registers_the_person_and_carries_the_premium(api, env):
     r = create(api.as_("LOAN_OFFICER"), applicant=NTB, declared_credit_history="NONE", other_lender_emi="0")
     assert r.status_code == 201, r.text
