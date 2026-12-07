@@ -85,6 +85,17 @@ def embedded_text(pdf: bytes) -> list[str] | None:
     return pages
 
 
+def pdf_contents(pdf: bytes) -> tuple[list[str], bool]:
+    """Whatever text any page of a PDF carries, and whether it also holds pictures (or cannot be parsed), which only the AI can look at."""
+    from pypdf import PdfReader
+
+    try:
+        pages = PdfReader(io.BytesIO(pdf)).pages
+        return [p.extract_text() or "" for p in pages], any(len(p.images) for p in pages)
+    except Exception:
+        return [], True
+
+
 # ---------------------------------------------------------------- synthetic PAN protection
 PAN_RE = re.compile(r"\b(?:SYNP[0-9]{7}[A-Z]|[A-Z]{5}[0-9]{4}[A-Z])\b")  # synthetic or real: either is replaced before any text reaches Gemini
 UNMASKED_AADHAAR = re.compile(r"(?<!\d)\d{4}\s?\d{4}\s?\d{4}(?!\d)")  # in an Aadhaar number field
@@ -92,13 +103,56 @@ UNMASKED_AADHAAR = re.compile(r"(?<!\d)\d{4}\s?\d{4}\s?\d{4}(?!\d)")  # in an Aa
 AADHAAR_IN_TEXT = re.compile(r"(?<![\dX])(?<![\dX][ -])[2-9]\d{3}[ -]\d{4}[ -]\d{4}(?![ -]?\d)")  # exactly three groups: not part of a longer number
 
 
-def full_aadhaar_in(texts: list[str]) -> bool:
-    return any(AADHAAR_IN_TEXT.search(t or "") for t in texts)
+# on an identity document: the same number with any spacing or none; only one whose check digit is right counts
+AADHAAR_ANY_SPACING = re.compile(r"(?<![\dX])(?<![\dX][ -])[2-9](?:[\s.-]{0,3}\d){11}(?![\s.-]{0,3}\d)")
+AADHAAR_REMOVED = "[AADHAAR-REMOVED]"
+ID_DOCUMENTS = ("PAN_CARD", "AADHAAR_MASKED", "PASSPORT", "VOTER_ID", "DRIVING_LICENCE")
+
+
+def verhoeff_ok(number: str) -> bool:
+    """The check digit every Aadhaar number carries (Verhoeff: the dihedral group D5)."""
+    def times(a, b):
+        return (a + b) % 5 + 5 * (b > 4) if a < 5 and b < 5 else (a + b) % 5 + 5 if a < 5 else (a - b) % 5 + 5 if b < 5 else (a - b) % 5
+
+    step, c = (1, 5, 7, 6, 2, 8, 3, 0, 9, 4), 0
+    for i, ch in enumerate(reversed(number)):
+        d = int(ch)
+        for _ in range(i % 8):
+            d = step[d]
+        c = times(c, d)
+    return c == 0
+
+
+def blank_aadhaar(text: str | None, identity: bool = False) -> str:
+    """The text with every full Aadhaar number replaced by a marker, which full_aadhaar_in still recognises. `identity`: an identity
+    document, where the number also counts without the usual spacing (elsewhere that could be an account number)."""
+    text = AADHAAR_IN_TEXT.sub(AADHAAR_REMOVED, text or "")
+    if identity or re.search(r"aadhaar|aadhar|uidai", text, re.I):
+        text = AADHAAR_ANY_SPACING.sub(lambda m: AADHAAR_REMOVED if verhoeff_ok(re.sub(r"\D", "", m.group(0))) else m.group(0), text)
+    return text
+
+
+def full_aadhaar_in(texts: list[str], identity: bool = False) -> bool:
+    return any(AADHAAR_REMOVED in blank_aadhaar(t, identity) for t in texts)
+
+
+def scrub(reading, doc_type: str):
+    """An AI answer (Reading or Extraction) with full Aadhaar numbers blanked, done before it is stored or used anywhere."""
+    identity, pages = doc_type in ID_DOCUMENTS, list(getattr(reading, "pages", []))
+    fields = []
+    for f in reading.fields:
+        value, snippet = f.value, f.snippet
+        if f.field == "aadhaar_masked":  # the number's own field: any 12 digits are a full number
+            for n in set(UNMASKED_AADHAAR.findall(f"{value or ''} | {snippet}")):
+                value, snippet = value and value.replace(n, AADHAAR_REMOVED), snippet.replace(n, AADHAAR_REMOVED)
+                pages = [p.replace(n, AADHAAR_REMOVED) for p in pages]
+        fields.append(f.model_copy(update={"value": value if value is None else blank_aadhaar(value, identity), "snippet": blank_aadhaar(snippet, identity)}))
+    return reading.model_copy(update={"fields": fields} | ({"pages": [blank_aadhaar(p, identity) for p in pages]} if hasattr(reading, "pages") else {}))
 
 
 def redact(pages: list[str]) -> tuple[list[str], dict[str, str]]:
     """Replace every PAN with a placeholder (the mapping stays on the backend) and blank out any full Aadhaar number, which is never needed."""
-    pages = [AADHAAR_IN_TEXT.sub("[AADHAAR-REMOVED]", p) for p in pages]
+    pages = [blank_aadhaar(p) for p in pages]
     mapping: dict[str, str] = {}
 
     def sub(m):

@@ -18,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from app import credit_profile, docproc, income_proof, jobs, kyc
+from app import credit_profile, income_proof, jobs, kyc
 from app.auth import Staff, require_permission
 from app.db import get_conn, staff_tx
 from app.lakehouse import get_lakehouse
@@ -105,7 +105,7 @@ def document_url(profile_id: UUID, doc_id: UUID, staff: Staff = Depends(require_
 @router.put("/kyc/{profile_id}/documents", status_code=201)
 async def add_document(profile_id: UUID, request: Request, doc_type: Literal["PAN_CARD", "AADHAAR_MASKED", "ADDRESS_PROOF", "PASSPORT", "VOTER_ID"],
                        file_name: str = Query(min_length=1, max_length=200), staff: Staff = Depends(require_permission("application.intake")),
-                       conn=Depends(get_conn), storage=Depends(get_kyc_storage)):
+                       conn=Depends(get_conn), storage=Depends(get_kyc_storage), deps=Depends(jobs.get_job_deps)):
     data = bytearray()
     async for chunk in request.stream():
         data += chunk
@@ -117,8 +117,13 @@ async def add_document(profile_id: UUID, request: Request, doc_type: Literal["PA
     mime, ext = kind
 
     def save():
-        refuse_full_aadhaar(bytes(data), mime)
         p = _load(conn, profile_id)
+        try:
+            income_proof.refuse_full_aadhaar(conn, deps, doc_type, bytes(data), mime)
+        except income_proof.FullAadhaar as e:
+            raise HTTPException(409, str(e)) from None
+        except income_proof.NotRead as e:
+            raise HTTPException(503, f"The file could not be checked for a full Aadhaar number, so it was not saved: {e}. Try again later.") from None
         path = f"{p['id']}/{uuid4()}.{ext}"
         with staff_tx(conn, staff.user_id, staff.role):
             storage.put(path, bytes(data), mime)
@@ -129,15 +134,6 @@ async def add_document(profile_id: UUID, request: Request, doc_type: Literal["PA
         return kyc.doc_view(d)
 
     return await run_in_threadpool(save)
-
-
-FULL_AADHAAR = "This shows a full 12-digit Aadhaar number. Use a masked Aadhaar (only the last four digits shown)."
-
-
-def refuse_full_aadhaar(data: bytes, mime: str) -> None:
-    """A PDF whose own text shows a full Aadhaar number is never read or kept."""
-    if mime == "application/pdf" and docproc.full_aadhaar_in(docproc.embedded_text(data) or []):
-        raise HTTPException(409, FULL_AADHAAR)
 
 
 def split_address(text: str | None) -> dict:
@@ -174,15 +170,14 @@ async def read_id(profile_id: UUID, request: Request, doc_type: Literal["PAN_CAR
         raise HTTPException(415, "Only PDF, PNG and JPEG files are accepted")
 
     def read():
-        refuse_full_aadhaar(bytes(data), kind[0])
         return _load(conn, profile_id), *income_proof.fields_of(conn, deps, doc_type, bytes(data), kind[0])
 
     try:
         p, fields, how = await run_in_threadpool(read)
+    except income_proof.FullAadhaar as e:
+        raise HTTPException(409, str(e)) from None
     except income_proof.NotRead as e:
         raise HTTPException(422, f"The card could not be read: {e}. Fill in the details by hand.") from None
-    if (doc_type == "AADHAAR_MASKED" and docproc.UNMASKED_AADHAAR.search(fields.get("aadhaar_masked") or "")) or docproc.full_aadhaar_in([str(v or "") for v in fields.values()]):
-        raise HTTPException(409, FULL_AADHAAR)
     digits = "".join(ch for ch in (fields.get("aadhaar_masked") or "") if ch.isdigit())
     name = " ".join((fields.get("name") or "").split())
     name = p["full_name"] if name.lower() == p["full_name"].lower() else name.title()  # cards print capitals: not a change of name

@@ -36,6 +36,13 @@ class NotRead(Exception):
     """The document could not be read now (AI budget, rate limit, or nothing legible): the file is kept and can be read again."""
 
 
+class FullAadhaar(NotRead):
+    """An identity document showing a full Aadhaar number: refused, and neither the file nor what was read is kept."""
+
+    def __init__(self):
+        super().__init__("This shows a full 12-digit Aadhaar number. Use a masked Aadhaar (only the last four digits shown).")
+
+
 def _num(v) -> Decimal | None:
     try:
         return Decimal(str(v)) if v not in (None, "") else None
@@ -56,27 +63,67 @@ def name_matches(printed: str | None, applicant: str) -> bool | None:
     return bool(small) and small <= big
 
 
+def _read_image(conn, deps, doc_type: str, data: bytes, mime: str, refuse: bool) -> docproc.Reading:
+    """A scan or photo read by the AI (once per file). Full Aadhaar numbers are blanked before the reading is kept; with `refuse`, a file
+    showing one is refused instead and nothing is kept."""
+    from app.jobs import _gemini
+
+    sha = hashlib.sha256(data).hexdigest()
+    cached = deps.store.cached_extraction(sha, deps.model, docproc.READ_PROMPT_VERSION)
+    reading = docproc.Reading.model_validate(cached) if cached else None
+    if reading and not {f.field for f in reading.fields} <= set(docproc.FIELDS[doc_type]):
+        reading = None  # read before as another kind of document: its fields are not this one's
+    fresh = reading is None
+    if fresh:
+        if deps.gemini is None:
+            raise NotRead("AI reading is not configured")
+        reading = _gemini(conn, deps, lambda g: g.read(doc_type, data, mime))
+    reading = docproc.scrub(reading, doc_type)
+    if refuse and docproc.full_aadhaar_in([*reading.pages, *(f.value or "" for f in reading.fields), *(f.snippet for f in reading.fields)]):
+        raise FullAadhaar()
+    if fresh:
+        _remember(deps, sha, docproc.READ_PROMPT_VERSION, reading.model_dump_json())
+    if not any(p.strip() for p in reading.pages):
+        raise NotRead("no readable text was found on the image")
+    return reading
+
+
+def refuse_full_aadhaar(conn, deps, doc_type: str, data: bytes, mime: str) -> None:
+    """Before a KYC document is kept: FullAadhaar if it shows a full number, NotRead if that cannot be checked now. A PDF's text is searched
+    directly; a photo, a scan, or a PDF holding pictures is looked at by the AI."""
+    from app.jobs import Retry
+
+    texts, pictures = docproc.pdf_contents(data) if mime == "application/pdf" else ([], True)
+    if docproc.full_aadhaar_in(texts, doc_type in docproc.ID_DOCUMENTS):
+        raise FullAadhaar()
+    if not pictures and docproc.embedded_text(data):
+        return
+    try:
+        if not deps.store.prepared_values(hashlib.sha256(data).hexdigest()):  # the demo's own sample scans
+            _read_image(conn, deps, doc_type if doc_type in docproc.FIELDS else "AADHAAR_MASKED", data, mime, refuse=True)
+    except NotRead:
+        raise
+    except Retry as e:
+        raise NotRead(e.note) from None
+    except Exception as e:  # noqa: BLE001  the AI service failed: not checked, so not kept
+        raise NotRead(f"the AI could not read it right now ({type(e).__name__})") from None
+
+
 def fields_of(conn, deps, doc_type: str, data: bytes, mime: str) -> tuple[dict, str]:
-    """{field: value} as read, and how it was read."""
+    """{field: value} as read, and how it was read. An identity document showing a full Aadhaar number is refused (FullAadhaar)."""
     from app.jobs import Retry, _gemini
 
     spec, sha = docproc.FIELDS[doc_type], hashlib.sha256(data).hexdigest()
+    identity = doc_type in docproc.ID_DOCUMENTS
+    if identity and mime == "application/pdf" and docproc.full_aadhaar_in(docproc.pdf_contents(data)[0], identity):
+        raise FullAadhaar()
     pages = docproc.embedded_text(data) if mime == "application/pdf" else None
     try:
         if not pages:
             prepared = deps.store.prepared_values(sha)
             if prepared:
                 return {k: docproc.normalise(spec[k][0], prepared.get(k))[0] for k in spec}, "Prepared data for this sample scan"
-            cached = deps.store.cached_extraction(sha, deps.model, docproc.READ_PROMPT_VERSION)
-            if cached:
-                reading = docproc.Reading.model_validate(cached)
-            elif deps.gemini is None:
-                raise NotRead("AI reading is not configured")
-            else:
-                reading = _gemini(conn, deps, lambda g: g.read(doc_type, data, mime))
-                _remember(deps, sha, docproc.READ_PROMPT_VERSION, reading.model_dump_json())
-            if not any(p.strip() for p in reading.pages):
-                raise NotRead("no readable text was found on the image")
+            reading = _read_image(conn, deps, doc_type, data, mime, refuse=identity)
             rows = docproc.check_and_shape(doc_type, docproc.Extraction(fields=reading.fields), reading.pages, {})
             return {r["field"]: r["value"] for r in rows}, "Read by AI from the image"
         redacted, mapping = docproc.redact(pages)
@@ -86,7 +133,7 @@ def fields_of(conn, deps, doc_type: str, data: bytes, mime: str) -> tuple[dict, 
         elif deps.gemini is None:
             raise NotRead("AI reading is not configured")
         else:
-            extraction = _gemini(conn, deps, lambda g: g.extract(doc_type, redacted))
+            extraction = docproc.scrub(_gemini(conn, deps, lambda g: g.extract(doc_type, redacted)), doc_type)
             _remember(deps, sha, docproc.PROMPT_VERSION, extraction.model_dump_json())
         rows = docproc.check_and_shape(doc_type, extraction, pages, mapping)
         return {r["field"]: r["value"] for r in rows}, "Read by AI from the PDF's text"

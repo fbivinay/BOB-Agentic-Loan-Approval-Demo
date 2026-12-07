@@ -100,3 +100,14 @@ def test_name_dob_and_pan_mismatches_are_found():
     found = discrepancy.find(APPLICANT, None, [{"id": "d", "doc_type": "PAN_CARD", "fields": {"name": "K. SHARMA", "dob": "1991-03-09", "pan": "SYNP0213813G"}}])
     assert {x["rule"] for x in found} == {"NAME", "DOB", "PAN"}
     assert discrepancy.find(APPLICANT, None, [{"id": "d", "doc_type": "PAN_CARD", "fields": {"name": "KAVYA  SHARMA", "dob": "1991-02-09", "pan": "SYNP0213813F"}}]) == []
+
+
+def test_a_full_aadhaar_is_found_on_an_id_with_any_spacing_and_other_numbers_are_left_alone():
+    from app import docproc
+
+    assert docproc.verhoeff_ok("2363") and not docproc.verhoeff_ok("2364")  # the published Verhoeff example
+    for shown in ("234567890124", "2345  6789\n0124", "2345-6789-0124"):
+        assert docproc.full_aadhaar_in([shown], identity=True) and "0124" not in docproc.blank_aadhaar(shown, True)
+    for other in ("XXXX XXXX 0124", "VID 9123 4567 8901 2345", "+91 98765 43210", "A/c 50100234567890"):
+        assert not docproc.full_aadhaar_in([other], identity=True)
+    assert not docproc.full_aadhaar_in(["A/c 234567890124"])  # on a statement, twelve digits together can be an account number

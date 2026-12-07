@@ -580,6 +580,8 @@ def save_income_proof(conn, storage, deps, staff: Staff, enquiry_id: UUID, doc_t
     try:
         fields, how = income_proof.fields_of(conn, deps, doc_type, data, mime)
         reading = income_proof.summarise(doc_type, fields, row) | {"read_how": how}
+    except income_proof.FullAadhaar as e:
+        raise HTTPException(409, str(e)) from None  # never kept
     except income_proof.NotRead as e:
         reading = {"kind": income_proof.LABEL[doc_type], "not_read": str(e)}
     doc_id = uuid4()

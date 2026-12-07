@@ -1,6 +1,7 @@
 """Migration 0018 against real Postgres: KYC records (reuse, expiry, versioned updates, onboarding from verified loan documents), the
 masked-Aadhaar rule, and the persistent DEMO / SIMULATED credit profile (one per PAN per month, also under simultaneous requests)."""
 
+import hashlib
 import threading
 from datetime import date
 
@@ -256,3 +257,40 @@ def test_a_new_card_fills_the_kyc_update_form_and_nothing_is_saved_until_the_upd
     assert r.status_code == 409 and not kw["kyc_storage"].objects  # and it is never kept
     r = lo.put(url, params={"doc_type": "PAN_CARD"}, content=PAN_PDF).json()
     assert r["pan_differs"] and r["dob_differs"]  # another person's card
+
+
+def test_a_photo_showing_a_full_aadhaar_is_never_kept_nor_what_was_read_from_it(api, kw):  # noqa: F811
+    from app.docproc import READ_PROMPT_VERSION, Reading
+
+    p = seed_profile(kw["admin"], "BOB-C0027", "SYNP0213813F", "VERIFIED")
+    lo, gem, stored = api.as_(LO), kw["gemini"], lambda: str(kw["store"].rows)
+    full = Reading(pages=["GOVERNMENT OF INDIA\nName: RAHUL MENON\n234567890124"], fields=[ef("name", "RAHUL MENON", "Name: RAHUL MENON"), ef("aadhaar_masked", "234567890124", "234567890124")])
+    real_read, gem.read = gem.read, lambda doc_type, data, mime: full
+    put = lambda path, **q: lo.put(f"/kyc/{p['id']}/{path}", params=q, content=PNG, headers={"Content-Type": "image/png"})  # noqa: E731
+    assert put("read-id", doc_type="AADHAAR_MASKED").status_code == 409
+    for kind in ("AADHAAR_MASKED", "ADDRESS_PROOF", "VOTER_ID"):  # the server decides, whatever the file is called
+        assert put("documents", doc_type=kind, file_name="a.png").status_code == 409, kind
+    assert not kw["kyc_storage"].objects and "234567890124" not in stored()
+
+    def down(*_):
+        raise RuntimeError("down")
+
+    gem.read = down
+    assert put("documents", doc_type="AADHAAR_MASKED", file_name="a.png").status_code == 503 and not kw["kyc_storage"].objects  # cannot be checked: not kept
+
+    # in an application the document waits for a person to reject it, and the stored text has the number blanked
+    gem.read = lambda doc_type, data, mime: full
+    aid = ntb_docs_pending(api)
+    d = upload(api.as_(LO), aid, "ADDRESS_PROOF", "AADHAAR_MASKED", data=PNG, name="a.png", mime="image/png").json()
+    run_all(kw)
+    assert doc_row(kw, d["id"])["status"] == "EXTRACTED" and "234567890124" not in stored() and "[AADHAAR-REMOVED]" in stored()
+    r = api.as_(LO).post(f"/applications/{aid}/documents/{d['id']}/accept", json={"note": "Checked against the original card"})
+    assert r.status_code == 422, r.text
+
+    # the same file read as the wrong kind of card first is read again as the right one
+    gem.read = real_read
+    photo = PNG + b"pan"
+    kw["store"].append("extraction_outputs", [{"source_sha256": hashlib.sha256(photo).hexdigest(), "model": "gemini-test", "prompt_version": READ_PROMPT_VERSION,
+                                               "output_json": Reading(pages=["x"], fields=[ef("aadhaar_masked", None, "")]).model_dump_json()}])
+    r = api.as_(LO).put(f"/kyc/{p['id']}/read-id", params={"doc_type": "PAN_CARD"}, content=photo, headers={"Content-Type": "image/png"})
+    assert r.status_code == 200 and r.json()["pan_read"]

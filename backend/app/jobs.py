@@ -201,6 +201,7 @@ def _process(conn, doc: dict, job: dict, deps: Deps, step) -> None:
         # a scan or photo (new customer, KYC update): Gemini reads the image, page text and fields in one call
         cached = deps.store.cached_extraction(doc["sha256"], deps.model, docproc.READ_PROMPT_VERSION)
         reading = docproc.Reading.model_validate(cached) if cached else _gemini(conn, deps, lambda g: g.read(doc["doc_type"], data, doc["mime_type"]))
+        reading = docproc.scrub(reading, doc["doc_type"])  # before any of it is stored
         if not any(p.strip() for p in reading.pages):
             raise Retry("Gemini found no readable text on the image")
         step("read", cached=bool(cached), model=deps.model, pages=len(reading.pages))
@@ -209,6 +210,7 @@ def _process(conn, doc: dict, job: dict, deps: Deps, step) -> None:
                                                       "model": deps.model, "prompt_version": docproc.READ_PROMPT_VERSION, "output_json": reading.model_dump_json()}])
         pages, method, engine = reading.pages, "GEMINI_VISION", f"{deps.model} reading the image (AI)"
         extraction = docproc.Extraction(fields=reading.fields)
+    pages = [docproc.blank_aadhaar(p, doc["doc_type"] in docproc.ID_DOCUMENTS) for p in pages]  # a full Aadhaar number is never stored
     step("text", method=method, engine=engine, pages=len(pages))
     if not deps.store.document_pages(str(doc_id)):
         deps.store.append("ocr_pages", [{"source_sha256": doc["sha256"], "document_id": str(doc_id), "application_id": str(doc["application_id"]), "page_no": i,
@@ -229,7 +231,7 @@ def _process(conn, doc: dict, job: dict, deps: Deps, step) -> None:
             step("extract", result="GEMINI_API_KEY not configured")
             _set_doc(conn, doc_id, "NEEDS_MANUAL_REVIEW", "AI extraction is not configured. Key the values from the document.")
             return
-        extraction = _gemini(conn, deps, lambda g: g.extract(doc["doc_type"], redacted))
+        extraction = docproc.scrub(_gemini(conn, deps, lambda g: g.extract(doc["doc_type"], redacted)), doc["doc_type"])
         step("extract", cached=False, model=deps.model, pan_placeholders=len(mapping))
         deps.store.append("extraction_outputs", [{"source_sha256": doc["sha256"], "document_id": str(doc_id), "application_id": str(doc["application_id"]),
                                                   "model": deps.model, "prompt_version": docproc.PROMPT_VERSION, "output_json": extraction.model_dump_json()}])
