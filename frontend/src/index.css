@@ -958,3 +958,123 @@ html[data-no-cover] .splash { display: none; }
   .mail-step *, .mail-step *::before, .mail-step *::after { animation: none !important; }
   .mail-step[data-state="active"] .mail-step__dot { animation: mail-fade 1.6s ease-in-out infinite !important; }
 }
+
+/* ======================================================= approach story == */
+.story-progress { display: none; }
+@supports (animation-timeline: scroll()) {
+  .story-progress {
+    display: block; position: fixed; inset: 0 0 auto; height: 3px; z-index: 50;
+    background: var(--brand); transform-origin: 0 50%;
+    animation: story-grow linear both; animation-timeline: scroll(root);
+  }
+}
+@keyframes story-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+
+.act { scroll-margin-top: 5rem; }
+html:has(.act) { scroll-behavior: smooth; }
+
+.story-stage {
+  border-radius: 1.75rem; padding: 1.25rem; background:
+    radial-gradient(60% 80% at 50% 0%, var(--brand-tint), transparent 70%), var(--surface);
+  border: 1px solid var(--line); box-shadow: var(--glass-shadow);
+}
+.story-svg { width: 100%; height: auto; overflow: visible; font-family: inherit; }
+.story-svg text { text-anchor: middle; }
+
+.flow-line { fill: none; stroke: var(--line-strong); stroke-width: 2; stroke-dasharray: 6 6; animation: flow-dash 1.2s linear infinite; }
+@keyframes flow-dash { to { stroke-dashoffset: -12; } }
+
+.node rect { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1.5; transition: stroke var(--t-base) var(--ease); }
+.node:hover rect { stroke: var(--brand); }
+.node__icon { color: var(--ink-2); }
+.node__title { font-size: 15px; font-weight: 600; fill: var(--ink); }
+.node__line { font-size: 12px; fill: var(--ink-3); }
+.node--brand rect { fill: var(--brand-tint); stroke: var(--brand-soft); }
+.node--brand .node__icon { color: var(--brand); }
+.node--good rect { fill: var(--good-bg); stroke: var(--good); }
+.node--good .node__icon { color: var(--good); }
+.node--locked rect { fill: var(--surface-2); stroke-dasharray: 6 5; }
+.node--locked .node__icon { color: var(--ink-3); }
+
+.lake { fill: var(--brand-tint); fill-opacity: 0.5; stroke: var(--brand-soft); stroke-dasharray: 4 6; }
+.lake--strong { fill: var(--brand-tint); fill-opacity: 1; stroke: var(--brand); stroke-width: 2.5; stroke-dasharray: none;
+  filter: drop-shadow(0 10px 24px rgba(194, 65, 12, 0.18)); }
+.lake--strong + .lake__label { font-size: 15px; fill: var(--brand); }
+.lake__label { font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; fill: var(--brand-deep); }
+.cut { stroke: var(--problem); stroke-width: 2.5; stroke-dasharray: 3 4; }
+.bar { fill: var(--brand-soft); transform-box: fill-box; transform-origin: left; animation: bar-fill 2.4s var(--ease-out) infinite; }
+@keyframes bar-fill { 0% { transform: scaleX(0); opacity: 0.4; } 45%, 80% { transform: scaleX(1); opacity: 1; } 100% { transform: scaleX(1); opacity: 0; } }
+.scan { fill: var(--brand); animation: scan 2.2s ease-in-out infinite alternate; }
+@keyframes scan { to { transform: translateY(90px); } }
+.pulse rect { animation: pulse 2.4s ease-in-out infinite; }
+@keyframes pulse { 50% { stroke: var(--brand); stroke-width: 3; } }
+.stamp circle { fill: var(--good); }
+.stamp svg { color: #fff; }
+
+/* Scroll reveal: blocks rise in; diagram nodes pop one after another. */
+.reveal { opacity: 0; translate: 0 24px; transition: opacity 700ms var(--ease-out), translate 700ms var(--ease-out); }
+.reveal.is-in { opacity: 1; translate: none; }
+.story-svg .pop { opacity: 0; transform-box: fill-box; transform-origin: center; scale: 0.85; transition: opacity 500ms var(--ease-out), scale 600ms var(--ease-out); }
+.is-in .story-svg .pop { opacity: 1; scale: 1; }
+.is-in .story-svg .pop:nth-of-type(2) { transition-delay: 100ms; }
+.is-in .story-svg .pop:nth-of-type(3) { transition-delay: 200ms; }
+.is-in .story-svg .pop:nth-of-type(n + 4) { transition-delay: 320ms; }
+.stamp { transform-box: fill-box; transform-origin: center; }
+.is-in .stamp { animation: seal-stamp 600ms var(--ease-out) 1.2s both; }
+
+/* The step being told: its box gets a glowing outline; everything else stays fully visible. */
+.node.is-on rect { stroke: var(--brand); stroke-width: 3; filter: drop-shadow(0 8px 18px rgba(194, 65, 12, 0.25)); }
+.node--good.is-on rect { stroke: var(--good); filter: drop-shadow(0 8px 18px rgba(22, 112, 74, 0.25)); }
+
+.story-steps { display: grid; gap: 0.75rem; counter-reset: s; }
+.story-steps button {
+  position: relative; width: 100%; height: 100%; text-align: left; display: flex; flex-direction: column; gap: 0.5rem;
+  padding: 0.9rem 1rem 1.1rem; border-radius: 1rem; background: var(--surface); border: 1px solid var(--line);
+  font-size: 0.95rem; line-height: 1.4; color: var(--ink); cursor: pointer; overflow: hidden;
+  transition: color var(--t-base) var(--ease), border-color var(--t-base) var(--ease), translate var(--t-base) var(--ease);
+}
+.story-steps button::after { content: ""; position: absolute; inset: auto 0 0; height: 3px; background: var(--brand); transform: scaleX(0); transform-origin: left; }
+.story-steps button.is-on { color: var(--ink); border-color: var(--brand-soft); translate: 0 -3px; }
+.story-steps button.is-on::after { animation: step-timer 3200ms linear both; }
+.story-steps:hover button.is-on::after { animation: none; transform: scaleX(1); }
+@keyframes step-timer { to { transform: scaleX(1); } }
+.story-steps__n { display: grid; place-items: center; width: 1.7rem; height: 1.7rem; border-radius: 999px; font-size: 0.8rem; font-weight: 600;
+  background: var(--neutral-bg); color: var(--ink-3); transition: background var(--t-base) var(--ease), color var(--t-base) var(--ease); }
+.is-on > .story-steps__n { background: var(--brand); color: #fff; }
+
+.part-head { display: flex; align-items: center; gap: 0.6rem; font-size: 1.25rem; font-weight: 600; color: var(--ink); }
+.part-head span { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: 0.65rem; background: var(--brand); color: #fff; font-size: 0.9rem; }
+
+/* Part A: one card per kind of data, each with a small moving picture. */
+.kind { display: flex; flex-direction: column; gap: 0.5rem; padding: 1.1rem; border-radius: 1.25rem; background: var(--surface);
+  border: 1px solid var(--line); transition: translate var(--t-base) var(--ease), box-shadow var(--t-base) var(--ease), opacity 700ms var(--ease-out); }
+.kind:hover { translate: 0 var(--lift-y); box-shadow: var(--glass-shadow-lift); }
+.kind__pic { height: 7rem; border-radius: 0.9rem; display: grid; place-items: center;
+  background: radial-gradient(70% 90% at 50% 0%, var(--brand-tint), var(--surface-2)); }
+.kind__tag { margin-top: auto; align-self: flex-start; font-size: 0.78rem; padding: 0.2rem 0.6rem; border-radius: 999px; background: var(--watch-bg); color: var(--watch); }
+.kind__tag--real { background: var(--good-bg); color: var(--good); }
+.pic { height: 100%; width: auto; }
+.pic-row rect { fill: var(--line-strong); }
+.pic-row { animation: pic-row 2.8s var(--ease) infinite; }
+@keyframes pic-row { 0%, 100% { opacity: 0.45; } 20%, 40% { opacity: 1; } }
+.pic-row:nth-child(odd) rect { fill: var(--brand-soft); }
+.pic-brace { font: 600 44px var(--font-mono, monospace); fill: var(--brand); }
+.pic-type { fill: var(--ink-3); transform-box: fill-box; transform-origin: left; animation: pic-type 2.4s var(--ease-out) infinite; }
+@keyframes pic-type { 0% { transform: scaleX(0); } 40%, 85% { transform: scaleX(1); } 100% { transform: scaleX(1); opacity: 0; } }
+.pic-paper { fill: var(--surface); stroke: var(--line-strong); }
+.pic-ink { fill: var(--line-strong); }
+.pic-scan { fill: var(--brand); animation: pic-scan 2s ease-in-out infinite alternate; }
+@keyframes pic-scan { to { transform: translateY(66px); } }
+
+/* Part B: the two homes. */
+.home { stroke-width: 1.5; }
+.home--gcp { fill: #eef4ff; stroke: #b9cdf5; }
+.home--supa { fill: var(--good-bg); fill-opacity: 0.6; stroke: #9fd0b6; }
+.home__label { text-anchor: start !important; font-size: 13px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; fill: var(--ink-2); }
+.home__big { font-size: 22px; font-weight: 600; fill: var(--ink); }
+.home__hint { text-anchor: start !important; font-style: italic; }
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal, .story-svg .pop { opacity: 1; translate: none; scale: 1; transition: none; }
+  .flow-line, .bar, .scan, .pulse rect, .is-in .stamp, .story-progress, .story-steps button::after, .pic-row, .pic-type, .pic-scan { animation: none; }
+}
