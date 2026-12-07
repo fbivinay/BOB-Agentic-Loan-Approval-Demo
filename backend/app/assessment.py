@@ -78,9 +78,9 @@ def _plain(x):
 # ---------------------------------------------------------------- evidence
 def income_evidence(app: dict, credit: dict | None, documents: list[dict]) -> dict:
     """Monthly income evidence and months covered, with where it came from. In order: income tax returns (the latest assessment year,
-    divided by 12), salary slips, a bank statement of the account the income is credited to, and last the bank's own records of credits
-    to the customer's Bank of Baroda account, used only when staff confirmed the income is credited there (an existing customer may be
-    paid into another bank). Only values a Loan Officer verified count; prepared demo data never does."""
+    divided by 12), salary slips, the bank's own records of credits to the customer's Bank of Baroda account, used only when staff
+    confirmed the income is credited there (an existing customer may be paid into another bank), and last the bank statement the customer
+    brought: everyone brings one (rule set v15), and a copy never outranks the bank's own record. Only values a Loan Officer verified count; prepared demo data never does."""
     by_type: dict[str, list[dict]] = {}
     for d in documents:
         by_type.setdefault(d["doc_type"], []).append(d["fields"])
@@ -98,6 +98,12 @@ def income_evidence(app: dict, credit: dict | None, documents: list[dict]) -> di
     slips = {m: v for m, v in slips.items() if v is not None}
     if slips:
         return {"monthly": (sum(slips.values()) / len(slips)).quantize(D("0.01")), "months": len(slips), "source": "Net pay on salary slips verified by the Loan Officer"}
+    salaried = (app["employment_type"] or "").startswith("SALARIED")
+    if credit and app["bank_relationship"] == "ETB" and app.get("income_credited_here"):
+        avg, months = ((credit.get("avg_salary_credit_6m"), credit.get("salary_credit_months_6m")) if salaried or app["employment_type"] == "PENSIONER"
+                       else (credit.get("avg_business_receipts_6m"), credit.get("business_receipt_months_6m")))
+        if avg is not None and months:
+            return {"monthly": D(str(avg)), "months": int(months), "source": "Bank of Baroda account credits, last 6 months (bank-held data)"}
     # income per calendar month of the statement's printed period, never per credit. One statement, never several added together, so a
     # second copy can never double the income: the one covering the most months, the lower income if two cover as many. A statement
     # whose period is not recognised is not used (verification makes a person key the period, so this is only ever old data).
@@ -109,12 +115,6 @@ def income_evidence(app: dict, credit: dict | None, documents: list[dict]) -> di
     if stmts:
         months, neg = max(stmts)
         return {"monthly": (-neg).quantize(D("0.01")), "months": months, "source": "Bank statement income credits verified by the Loan Officer"}
-    salaried = (app["employment_type"] or "").startswith("SALARIED")
-    if credit and app["bank_relationship"] == "ETB" and app.get("income_credited_here"):
-        avg, months = ((credit.get("avg_salary_credit_6m"), credit.get("salary_credit_months_6m")) if salaried or app["employment_type"] == "PENSIONER"
-                       else (credit.get("avg_business_receipts_6m"), credit.get("business_receipt_months_6m")))
-        if avg is not None and months:
-            return {"monthly": D(str(avg)), "months": int(months), "source": "Bank of Baroda account credits, last 6 months (bank-held data)"}
     return {"monthly": None, "months": None, "source": "No income evidence on file"}
 
 

@@ -125,7 +125,7 @@ def extra_documents(cust: dict, cid: str, wanted: set, have: set) -> list[tuple]
         out.append(("BUSINESS_PROOF", "BUSINESS_PROOF", "business_registration.pdf",
                     certificate("Business Registration Certificate", [("Business name", biz), ("Registration number", reg), ("Proprietor", cust["full_name"]),
                                                                       ("Address", f"{cust['address_line']}, {cust['city']}")]), f))
-    if "PENSION_PROOF" in wanted and "PENSION_PROOF" not in have:
+    if cust["employment_type"] == "PENSIONER" and "PENSION_PROOF" in wanted and "PENSION_PROOF" not in have:
         amount = str(int(float(cust.get("declared_monthly_net") or 30000)))
         ppo = f"SYN-PPO-{cid[-4:]}"
         f = {"pensioner_name": cust["full_name"], "ppo_number": ppo, "monthly_pension": amount}
@@ -337,9 +337,12 @@ def run_application(d: Desk, c: dict, customers: dict, docs: dict) -> None:
                                  "email": cust["email"] or None, "pan": cust["pan"] or None, "employment_type": cust["employment_type"],
                                  "residency_status": cust["residency_status"], "declared_net_income": cust["declared_monthly_net"]}
         e = salary_here(d, who, d.call(who, "POST", "/enquiries", json=body))
-        for x in id_proof(docs[c["customer_id"]]):  # required before an enquiry becomes an application; carried into it
-            e = d.call(who, "PUT", f"/enquiries/{e['id']}/documents", headers={"Content-Type": MIME[x["file_name"].rsplit(".", 1)[1]]}, content=read_doc(x["file_name"]),
-                       params={"doc_type": x["doc_type"], "file_name": x["file_name"]})
+        # required before an enquiry becomes an application, and carried into it: ID proof, bank statement, and the ITR (self-employed) or pension order
+        files = [(x["doc_type"], x["file_name"], read_doc(x["file_name"])) for x in enquiry_proof(docs[c["customer_id"]], cust["employment_type"])]
+        files += [(dt, fname, data) for _, dt, fname, data, _ in extra_documents(cust, c["customer_id"], {"PENSION_PROOF"}, set())]
+        for dt, fname, data in files:
+            e = d.call(who, "PUT", f"/enquiries/{e['id']}/documents", headers={"Content-Type": MIME[fname.rsplit(".", 1)[1]]}, content=data,
+                       params={"doc_type": dt, "file_name": fname})
         conv = d.call(who, "POST", f"/enquiries/{e['id']}/convert", json={"expected_version": e["version"], "confirm": True})
         c["app_id"] = conv["application_id"]
     aid = c["app_id"]
@@ -377,10 +380,10 @@ def run_application(d: Desk, c: dict, customers: dict, docs: dict) -> None:
     review_and_decide(d, c)
 
 
-def id_proof(rows: list[dict]) -> list[dict]:
-    """The customer's PAN card and masked Aadhaar (the first of each)."""
+def enquiry_proof(rows: list[dict], employment: str) -> list[dict]:
+    """The customer's PAN card and masked Aadhaar and bank statement, and the ITR of the self-employed (the first of each)."""
     first = {x["doc_type"]: x for x in sorted(rows, key=lambda r: r["doc_id"], reverse=True)}
-    return [first[t] for t in ("PAN_CARD", "AADHAAR_MASKED") if t in first]
+    return [first[t] for t in ("PAN_CARD", "AADHAAR_MASKED", "BANK_STATEMENT", *(["ITR"] if employment.startswith("SELF_EMPLOYED") else [])) if t in first]
 
 
 def upload_and_verify(d: Desk, c: dict, a: dict, cust: dict, docs: dict) -> None:

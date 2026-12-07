@@ -27,8 +27,9 @@ REQUIRED = [
 ]
 DOC_APPLIES = {"ALL", "SALARIED", "SELF_EMPLOYED", "PENSIONER"}
 DOC_WAIVERS = {"ETB_KYC_CURRENT", "ETB_INCOME_AT_BOB"}
-# `one_of`: documents sharing a group name are alternatives (any one satisfies the group); `optional`: listed and accepted, never required
-DOC_KEYS = {"code", "label", "applies", "waived_if", "one_of", "optional"}
+# `one_of`: documents sharing a group name are alternatives (any one satisfies the group); `optional`: listed and accepted, never required;
+# `required_for`: the kinds of employment that must bring it whatever `one_of` or `optional` says
+DOC_KEYS = {"code", "label", "applies", "waived_if", "one_of", "optional", "required_for"}
 
 
 class RuleSetError(ValueError):
@@ -125,6 +126,8 @@ def validate(content: dict) -> RuleSet:
         raise RuleSetError("documents.required: codes must be present and unique")
     for d in docs:
         if not d.get("label") or not set(d.get("applies") or []) <= DOC_APPLIES or not d.get("applies") or not set(d.get("waived_if") or []) <= DOC_WAIVERS:
+            raise RuleSetError(f"documents.required: bad entry {d.get('code')}")
+        if not set(d.get("required_for") or []) <= DOC_APPLIES - {"ALL"}:
             raise RuleSetError(f"documents.required: bad entry {d.get('code')}")
         if ("one_of" in d and not isinstance(d["one_of"], str)) or ("optional" in d and not isinstance(d["optional"], bool)):
             raise RuleSetError(f"documents.required: bad entry {d.get('code')}")

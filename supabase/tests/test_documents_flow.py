@@ -46,6 +46,9 @@ ETB_PAN_PDF = make_pdf(["INCOME TAX DEPARTMENT  GOVT. OF INDIA  (synthetic sampl
 ETB_AADHAAR_PDF = make_pdf(["Government of India - Aadhaar (synthetic sample, masked)", "Name: Kavya Sharma", "DOB: 09/02/1991", "Gender: Female",
                             "Address: 14, Paud Road, Pune, Maharashtra 411038", "Aadhaar: XXXX XXXX 4321"])
 
+ETB_STATEMENT_PDF = make_pdf(["Bank of Baroda - Account statement (synthetic)", "Account holder: Kavya Sharma", "Statement period: 2026-05 to 2026-10",
+                              "Salary credits (total): Rs. 3,72,000"])
+
 
 def ef(field, value, snippet, page=1):
     return ExtractedField(field=field, value=value, page=page, snippet=snippet)
@@ -60,6 +63,8 @@ ANSWERS = {
     "AADHAAR_MASKED": Extraction(fields=[ef("name", "Kavya Sharma", "Name: Kavya Sharma"), ef("dob", "09/02/1991", "DOB: 09/02/1991"), ef("gender", "Female", "Gender: Female"),
                                          ef("address", "14, Paud Road, Pune, Maharashtra 411038", "Address: 14, Paud Road, Pune, Maharashtra 411038"),
                                          ef("aadhaar_masked", "XXXX XXXX 4321", "Aadhaar: XXXX XXXX 4321")]),
+    "BANK_STATEMENT": Extraction(fields=[ef("account_holder", "Kavya Sharma", "Account holder: Kavya Sharma"), ef("period", "2026-05 to 2026-10", "Statement period: 2026-05 to 2026-10"),
+                                         ef("income_credit_total", "Rs. 3,72,000", "Salary credits (total): Rs. 3,72,000")]),
 }
 ETB_PAN_ANSWER = Extraction(fields=[ef("name", "KAVYA SHARMA", "Name: KAVYA SHARMA"), ef("father_name", "MOHAN SHARMA", "Father's Name: MOHAN SHARMA"),
                                     ef("dob", "09/02/1991", "Date of Birth: 09/02/1991"), ef("pan", "[PAN-1]", "Permanent Account Number: [PAN-1]")])
@@ -330,9 +335,10 @@ def test_managers_can_also_review_and_verify_documents(api, world, role):  # noq
 def test_documents_attestation_moves_the_application_only_when_it_is_true(api, world, env):  # noqa: F811
     aid = new_app(api, customer_id="BOB-C0027", income_credited_here=True)
     lo = api.as_("LOAN_OFFICER")
-    assert lo.post(f"/applications/{aid}/intake/complete", json={"expected_version": 1}).status_code == 200  # needs the PAN card and address proof
+    assert lo.post(f"/applications/{aid}/intake/complete", json={"expected_version": 1}).status_code == 200  # needs the PAN card, address proof and bank statement
     pan = upload(lo, aid, "PAN_CARD", "PAN_CARD", data=ETB_PAN_PDF).json()
-    slip = upload(lo, aid, "SALARY_SLIPS_3M", "SALARY_SLIP", data=SLIP_PDF).json()  # optional here: the salary is credited to this bank
+    slip = upload(lo, aid, "SALARY_SLIPS_3M", "SALARY_SLIP", data=SLIP_PDF).json()  # optional
+    statement = upload(lo, aid, "BANK_STATEMENT_6M", "BANK_STATEMENT", data=ETB_STATEMENT_PDF).json()
     run_all(world)
     attest = {"expected_version": 2, "attestation": "I have checked every document against the originals shown by the customer."}
     assert lo.post(f"/applications/{aid}/documents/attest", json=attest | {"attestation": "ok"}).status_code == 422
@@ -340,7 +346,7 @@ def test_documents_attestation_moves_the_application_only_when_it_is_true(api, w
     assert r.status_code == 422 and "ADDRESS_PROOF" in r.json()["detail"]  # the database checks the attestation is true
     address = upload(lo, aid, "ADDRESS_PROOF", "AADHAAR_MASKED", data=ETB_AADHAAR_PDF).json()
     run_all(world)
-    assert {doc_row(world, d["id"])["status"] for d in (pan, slip, address)} == {"VERIFIED"}  # read cleanly and matching: verified by the AI (0030)
+    assert {doc_row(world, d["id"])["status"] for d in (pan, slip, statement, address)} == {"VERIFIED"}  # read cleanly and matching: verified by the AI (0030)
     assert lo.get(f"/applications/{aid}/discrepancies").json()["discrepancies"] == []
     before = counts(env)
     r = lo.post(f"/applications/{aid}/documents/attest", json=attest)

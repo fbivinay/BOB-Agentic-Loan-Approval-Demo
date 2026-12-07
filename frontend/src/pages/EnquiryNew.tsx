@@ -14,7 +14,7 @@ import { checkApplicant, checkLoan, type ApplicantInput } from '@/lib/enquiryFor
 import { EMPLOYMENT } from '@/lib/documents'
 import type { CustomerHit, Enquiry, Indicative } from '@/lib/types'
 import { CreditScore, CreditScoreSkeleton } from '@/pages/enquiry/CreditScore'
-import { AiReviewing, GROUP_TITLE, INCOME_TYPES, IncomePicker, groupOf, missingId, type DocGroup, type IncomeType } from '@/pages/enquiry/IncomeProof'
+import { AiReviewing, GROUP_TITLE, INCOME_TYPES, IncomePicker, groupOf, incomeHelp, missingId, missingIncome, type DocGroup, type IncomeType } from '@/pages/enquiry/IncomeProof'
 import { checkUpload } from '@/lib/upload'
 import { DocumentFields, emptyLoan, LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
 
@@ -82,7 +82,8 @@ function NewEnquiry() {
   // income proof chosen in section 4: uploaded and read by the AI right after the draft is saved
   const [proofs, setProofs] = useState<{ type: IncomeType; file: File }[]>([])
   const [progress, setProgress] = useState<string | null>(null)
-  const REQ: Record<IncomeType, string> = { ITR: 'ITR_2Y', SALARY_SLIP: 'SALARY_SLIPS_3M', BANK_STATEMENT: 'BANK_STATEMENT_6M', PAN_CARD: 'PAN_CARD', AADHAAR_MASKED: 'ADDRESS_PROOF', PASSPORT: 'ADDRESS_PROOF', DRIVING_LICENCE: 'ADDRESS_PROOF' }
+  const employment = mode === 'existing' ? customer?.employment_type ?? '' : person.employment_type
+  const REQ: Record<IncomeType, string> = { ITR: 'ITR_2Y', SALARY_SLIP: 'SALARY_SLIPS_3M', BANK_STATEMENT: 'BANK_STATEMENT_6M', PAN_CARD: 'PAN_CARD', AADHAAR_MASKED: 'ADDRESS_PROOF', PASSPORT: 'ADDRESS_PROOF', DRIVING_LICENCE: 'ADDRESS_PROOF', PENSION_ORDER: 'PENSION_PROOF' }
   // the files chosen in one section (ID proof, or income proof), each removable before saving
   const staged = (group: DocGroup) => proofs.some((p) => groupOf(p.type) === group) && (
     <ul className="divide-y divide-line rounded-lg border border-border">
@@ -95,11 +96,10 @@ function NewEnquiry() {
       ))}
     </ul>
   )
-  const pick = (type: IncomeType, file: File) => {
-    const why = checkUpload(file, REQ[type])
-    if (why) return setProblem(why)
-    setProblem(null)
-    setProofs((p) => [...p, { type, file }])
+  const pick = (type: IncomeType, files: File[]) => {
+    const bad = files.filter((f) => checkUpload(f, REQ[type]))
+    setProblem(bad.length ? bad.map((f) => `${f.name}: ${checkUpload(f, REQ[type])}`).join('. ') : null)
+    setProofs((p) => [...p, ...files.filter((f) => !bad.includes(f)).map((file) => ({ type, file }))])
   }
   const [checking, setChecking] = useState(false)
   const [checkError, setCheckError] = useState<string | null>(null)
@@ -152,8 +152,10 @@ function NewEnquiry() {
   }, [q])
 
   async function submit() {
+    const needIncome = missingIncome(employment, proofs.map((x) => x.type))
     const p = (mode === 'new' && checkApplicant(person, todayIST())) || (mode === 'existing' && !customer && 'Find and pick the customer first.') || checkLoan(loan)
       || (!check && 'Check the CIBIL score first (section 3).')
+      || (needIncome.length > 0 && `Add the ${needIncome.join(' and ').toLowerCase()} (section 4).`)
       || (missingId(proofs.map((x) => x.type)).includes('PAN card') && 'Add the PAN card (section 5).')
       || (missingId(proofs.map((x) => x.type)).length > 0 && 'Add the ID proof: Aadhaar, driving licence or passport (section 6).') || null
     setProblem(p)
@@ -304,10 +306,10 @@ function NewEnquiry() {
 
       <section className="card space-y-4">
         <h2 className="section-head">4. Income proof</h2>
-        <p className="text-sm text-muted-foreground">Income tax returns for the last 2 years, or salary slips and the bank statement of the salary account. The AI reads each one when you save.</p>
+        <p className="text-sm text-muted-foreground">{incomeHelp(employment)} The AI reads each one when you save.</p>
         <DocumentFields value={loan} onChange={setLoan} existingCustomer={mode === 'existing'} customerId={customer?.customer_id} disabled={busy} />
         {staged('income')}
-        <IncomePicker onPick={pick} busy={busy} />
+        <IncomePicker key={employment} employment={employment} onPick={pick} busy={busy} />
       </section>
 
       <section className="card space-y-4">

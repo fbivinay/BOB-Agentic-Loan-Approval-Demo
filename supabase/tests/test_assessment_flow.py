@@ -9,7 +9,7 @@ import pytest
 from app import jobs, policy_kb
 from app.assessment import Summary
 from test_applications_api import PNG, ntb_ready, new_app, upload  # noqa: F401
-from test_documents_flow import ETB_AADHAAR_PDF, ETB_PAN_PDF, doc_row, run_all, world  # noqa: F401  (fixtures)
+from test_documents_flow import ETB_AADHAAR_PDF, ETB_PAN_PDF, ETB_STATEMENT_PDF, doc_row, run_all, world  # noqa: F401  (fixtures)
 from test_enquiries_api import ETB_SALARIED, TODAY, api, counts, env  # noqa: F401  (fixtures)
 
 REC_OK, REC_REFER, REC_NO = "RECOMMENDED_FOR_APPROVAL", "REFER_FOR_FURTHER_REVIEW", "POTENTIALLY_INELIGIBLE"
@@ -88,11 +88,12 @@ def aw(world, env):  # noqa: F811
 
 def verified_etb(api, w):  # noqa: F811
     """BOB-C0027 (existing salaried customer) walked to DOCS_VERIFIED through the API; the attestation queues the assessment."""
-    aid = new_app(api, customer_id="BOB-C0027", income_credited_here=True)  # salary paid in here: the bank statement is waived
+    aid = new_app(api, customer_id="BOB-C0027", income_credited_here=True)  # salary paid in here: the bank's own record is the income evidence
     lo = api.as_("LOAN_OFFICER")
     assert lo.post(f"/applications/{aid}/intake/complete", json={"expected_version": 1}).status_code == 200
-    docs = [upload(lo, aid, "PAN_CARD", "PAN_CARD", data=ETB_PAN_PDF), upload(lo, aid, "ADDRESS_PROOF", "AADHAAR_MASKED", data=ETB_AADHAAR_PDF)]
-    assert [d.status_code for d in docs] == [201, 201], [d.text for d in docs]
+    docs = [upload(lo, aid, "PAN_CARD", "PAN_CARD", data=ETB_PAN_PDF), upload(lo, aid, "ADDRESS_PROOF", "AADHAAR_MASKED", data=ETB_AADHAAR_PDF),
+            upload(lo, aid, "BANK_STATEMENT_6M", "BANK_STATEMENT", data=ETB_STATEMENT_PDF)]
+    assert [d.status_code for d in docs] == [201, 201, 201], [d.text for d in docs]
     run_all(w)
     for d in docs:  # read cleanly and matching the applicant: verified by the AI (0030)
         row = doc_row(w, d.json()["id"])

@@ -65,7 +65,7 @@ def ntb_ready(api):  # noqa: F811
 
 
 # ---------------------------------------------------------------- intake
-def test_existing_customer_intake_uses_bank_identity_and_freezes_a_checklist_with_waivers(api, env, storage):  # noqa: F811
+def test_existing_customer_intake_uses_bank_identity_and_freezes_the_checklist(api, env, storage):  # noqa: F811
     aid = new_app(api, customer_id="BOB-C0027", income_credited_here=True)
     lo = api.as_("LOAN_OFFICER")
     a = lo.get(f"/applications/{aid}").json()
@@ -81,8 +81,8 @@ def test_existing_customer_intake_uses_bank_identity_and_freezes_a_checklist_wit
     assert a["status"] == "DOCS_PENDING" and a["version"] == 2 and a["intake"]["completed"]
     ck = a["checklist"]
     assert ck["frozen"] and ck["policy"].startswith("baroda_personal_loan #") and ck["basis"]["kyc_current"] and ck["basis"]["income_at_bob"]
-    assert [(i["code"], i.get("optional", False)) for i in ck["items"]] == [("PAN_CARD", False), ("ADDRESS_PROOF", False), ("ITR_2Y", True), ("SALARY_SLIPS_3M", True)]
-    assert {w["code"] for w in ck["waived"]} == {"BANK_STATEMENT_6M"}
+    assert [(i["code"], i.get("optional", False)) for i in ck["items"]] == [("PAN_CARD", False), ("ADDRESS_PROOF", False), ("BANK_STATEMENT_6M", False), ("ITR_2Y", True), ("SALARY_SLIPS_3M", True), ("PENSION_PROOF", True)]
+    assert ck["waived"] == []  # the statement is asked of everyone, salary paid in here or not (v15)
     assert counts(env) == before  # intake starts no agent run, job, decision or discrepancy
     assert lo.post(f"/applications/{aid}/intake/complete", json={"expected_version": 2}).status_code == 409
     assert lo.patch(f"/applications/{aid}/applicant", json={"address_line": "Somewhere else entirely"}).status_code == 409
@@ -103,7 +103,7 @@ def test_new_to_bank_registration_is_completed_at_intake_and_needs_full_kyc_docu
     assert r.status_code == 200 and r.json()["intake"]["missing_details"] == []
     a = lo.post(f"/applications/{aid}/intake/complete", json={"expected_version": 1}).json()
     assert a["status"] == "DOCS_PENDING" and a["checklist"]["waived"] == [] and not a["checklist"]["basis"]["kyc_current"]
-    assert {i["code"] for i in a["checklist"]["items"]} == {"PAN_CARD", "ADDRESS_PROOF", "ITR_2Y", "SALARY_SLIPS_3M", "BANK_STATEMENT_6M"}
+    assert {i["code"] for i in a["checklist"]["items"]} == {"PAN_CARD", "ADDRESS_PROOF", "ITR_2Y", "SALARY_SLIPS_3M", "BANK_STATEMENT_6M", "PENSION_PROOF"}
     assert not a["checklist"]["all_uploaded"]
 
 
@@ -138,7 +138,7 @@ def test_upload_checks_the_file_itself_and_stores_it_privately(api, env, storage
     assert upload(lo, aid, "ADDRESS_PROOF", "AADHAAR_MASKED", data=JPG, name="aadhaar.jpeg", mime="image/jpeg").status_code == 201
     a = lo.get(f"/applications/{aid}").json()
     assert {i["code"]: i["uploaded"] for i in a["checklist"]["items"]} == {"PAN_CARD": 1, "ADDRESS_PROOF": 1, "ITR_2Y": 0, "SALARY_SLIPS_3M": 0,
-                                                                          "BANK_STATEMENT_6M": 0}
+                                                                          "BANK_STATEMENT_6M": 0, "PENSION_PROOF": 0}
 
 
 @pytest.mark.parametrize("kw,code", [
@@ -156,11 +156,11 @@ def test_bad_uploads_are_refused_and_nothing_is_stored(api, env, storage, kw, co
     assert storage.objects == {} and env["admin"].execute("SELECT count(*) AS n FROM documents WHERE application_id = %s", (aid,)).fetchone()["n"] == 0
 
 
-def test_a_waived_requirement_cannot_be_uploaded_after_intake(api, storage):  # noqa: F811
+def test_a_document_not_on_the_checklist_cannot_be_uploaded_after_intake(api, storage):  # noqa: F811
     aid = new_app(api, customer_id="BOB-C0027", income_credited_here=True)
     lo = api.as_("LOAN_OFFICER")
     assert lo.post(f"/applications/{aid}/intake/complete", json={"expected_version": 1}).status_code == 200
-    assert upload(lo, aid, "BANK_STATEMENT_6M", "BANK_STATEMENT").status_code == 422
+    assert upload(lo, aid, "BUSINESS_PROOF", "BUSINESS_PROOF").status_code == 422
     assert upload(lo, aid, "SALARY_SLIPS_3M", "SALARY_SLIP").status_code == 201
 
 

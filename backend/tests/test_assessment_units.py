@@ -73,7 +73,7 @@ def doc(t, **fields):
     return {"doc_type": t, "fields": {k: str(v) for k, v in fields.items()}}
 
 
-def test_income_evidence_order_itr_then_slips_then_statement_then_bank_records():
+def test_income_evidence_order_itr_then_slips_then_bank_records_then_statement():
     itr_old, itr_new = doc("ITR", gross_total_income=1080000, assessment_year="2025-26"), doc("ITR", gross_total_income=1200000, assessment_year="2026-27")
     slip = doc("SALARY_SLIP", net=60000, month="2026-10")
     stmt_doc = doc("BANK_STATEMENT", income_credit_total=330000, income_credit_count=6, period="2026-05..2026-10")
@@ -92,6 +92,7 @@ def test_income_evidence_order_itr_then_slips_then_statement_then_bank_records()
     etb = APP | {"bank_relationship": "ETB"}
     credit = {"avg_salary_credit_6m": D("62000"), "salary_credit_months_6m": 6}
     assert income_evidence(etb | {"income_credited_here": True}, credit, [])["monthly"] == D("62000")
+    assert income_evidence(etb | {"income_credited_here": True}, credit, [stmt_doc])["monthly"] == D("62000")  # a copy never outranks the bank's own record
     assert income_evidence(etb | {"income_credited_here": False}, credit, [])["monthly"] is None
     assert income_evidence(etb | {"income_credited_here": True}, credit, [slip])["monthly"] == D("60000.00")
     self_emp = etb | {"employment_type": "SELF_EMPLOYED_BUSINESS", "income_credited_here": True}

@@ -26,7 +26,7 @@ export function LoanFields({ value, onChange, disabled }: { value: Loan; onChang
   )
 }
 
-/** Section 4: whether an existing customer's salary comes into this bank (then no bank statement is needed). */
+/** Section 4: whether an existing customer's salary comes into this bank. */
 export function DocumentFields({ value, onChange, existingCustomer, customerId, initialCheck, disabled }: {
   value: Loan
   onChange: (v: Loan) => void
@@ -56,7 +56,7 @@ export function DocumentFields({ value, onChange, existingCustomer, customerId, 
           <input type="checkbox" className="mt-0.5 accent-brand" checked={value.incomeHere} onChange={(e) => onChange({ ...value, incomeHere: e.target.checked })} />
           <span>
             Salary is credited to this Bank of Baroda account
-            <span className="block text-xs text-muted-foreground">Then no bank statement is needed, and the bank's own record of the salary is used.</span>
+            <span className="block text-xs text-muted-foreground">Then the bank's own record of the salary is used too.</span>
           </span>
         </label>
       )}

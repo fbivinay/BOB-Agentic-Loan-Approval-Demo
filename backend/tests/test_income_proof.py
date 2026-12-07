@@ -52,14 +52,32 @@ def test_cross_check_slips_against_statement():
     assert ip.cross_check([doc("SALARY_SLIP", "67500"), doc("BANK_STATEMENT", "50000")])[0].endswith("35% higher")
     assert ip.cross_check([doc("SALARY_SLIP", "51000"), doc("BANK_STATEMENT", "50000")]) == []
     assert ip.cross_check([doc("SALARY_SLIP", "67500")]) == []
+    assert ip.cross_check([doc("PENSION_ORDER", "67500"), doc("BANK_STATEMENT", "50000")])[0].startswith("Pension proof shows 67,500")
+    # the ITR is income before tax: 15% above the credits is usual, 55% is not; below them is fine (expenses)
+    assert ip.cross_check([doc("ITR", "57500"), doc("BANK_STATEMENT", "50000")]) == ip.cross_check([doc("ITR", "30000"), doc("BANK_STATEMENT", "50000")]) == []
+    assert ip.cross_check([doc("ITR", "77500"), doc("BANK_STATEMENT", "50000")])[0].endswith("55% higher")
 
 
 def test_missing_id():
     d = lambda t: {"doc_type": t}  # noqa: E731
-    assert ip.missing_id([]) == ["PAN card", "Aadhaar, driving licence or passport"]
-    assert ip.missing_id([d("PAN_CARD"), d("ITR")]) == ["Aadhaar, driving licence or passport"]
-    assert ip.missing_id([d("PAN_CARD"), d("DRIVING_LICENCE")]) == []
-    assert ip.missing_id([d("PASSPORT")]) == ["PAN card"]
+    assert ip.missing_id([]) == ["PAN card", "Aadhaar, driving licence or passport", "Bank statement"]
+    assert ip.missing_id([d("PAN_CARD"), d("BANK_STATEMENT")]) == ["Aadhaar, driving licence or passport"]
+    ids = [d("PAN_CARD"), d("PASSPORT")]  # the statement is mandatory for everyone, whatever else they bring
+    assert ip.missing_id([*ids, d("SALARY_SLIP"), d("ITR")], "SALARIED_PRIVATE") == ["Bank statement"]
+    ids.append(d("BANK_STATEMENT"))  # the ITR is mandatory for the self-employed only, the pension proof for a pensioner only
+    assert ip.missing_id(ids, "SALARIED_PRIVATE") == ip.missing_id([*ids, d("ITR")], "SELF_EMPLOYED_PROFESSIONAL") == ip.missing_id([*ids, d("PENSION_ORDER")], "PENSIONER") == []
+    assert ip.missing_id(ids, "SELF_EMPLOYED_BUSINESS") == ["Income tax return"] and ip.missing_id(ids, "PENSIONER") == ["Pension proof"]
+
+
+def test_a_statement_shorter_than_six_months_is_flagged():
+    st = lambda m: {"doc_type": "BANK_STATEMENT", "reading": {"monthly_income": "50000", "months": m}}  # noqa: E731
+    assert ip.cross_check([st(3)]) == ["Bank statement covers 3 months, 6 are required"] and ip.cross_check([st(6)]) == ip.cross_check([st(3), st(3)]) == []
+
+
+def test_a_pension_order_gives_the_monthly_pension_as_income():
+    r = ip.summarise("PENSION_ORDER", {"pensioner_name": "Arun Sanil", "ppo_number": "PPO-1", "monthly_pension": "27000"}, "Arun Sanil")
+    assert (r["monthly_income"], r["name_matches"], r["problems"]) == ("27000", True, [])
+    assert ip.document_income([{"doc_type": "PENSION_ORDER", "reading": r}]) == (27000, "Pension proof")
 
 
 def test_address_from_id_proof():

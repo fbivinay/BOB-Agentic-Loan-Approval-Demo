@@ -113,8 +113,9 @@ GROUP_LABEL = {"INCOME": "Income proof"}
 
 
 def documents(rs: RuleSet, i: EnquiryInput) -> dict:
-    """The checklist for this person. `required`: each must be provided. `any_of`: each group needs one of its options (income proof:
-    two years of ITR, or the statement of the account the income is credited to). `optional`: accepted and used, never required.
+    """The checklist for this person. `required`: each must be provided (the self-employed: the ITR; a pensioner: the pension
+    order). `any_of`: each group needs one of its options (none since v15; applications begun earlier have one). `optional`: accepted
+    and used, never required.
     `waived`: not needed (the bank already holds it). A group with a waived member is already satisfied, so its other options become
     optional: an ITR is still the first evidence of income when the customer brings one."""
     kind = "SALARIED" if i.employment_type in SALARIED else "PENSIONER" if i.employment_type == "PENSIONER" else "SELF_EMPLOYED"
@@ -130,6 +131,10 @@ def documents(rs: RuleSet, i: EnquiryInput) -> dict:
         item = {"code": d["code"], "label": d["label"]}
         if set(d["waived_if"]) & waivers:
             waived.append(item)
+            if d.get("one_of"):
+                satisfied.add(d["one_of"])
+        elif kind in d.get("required_for", []):
+            required.append(item)
             if d.get("one_of"):
                 satisfied.add(d["one_of"])
         elif d.get("one_of"):

@@ -13,12 +13,13 @@ import { api } from '@/lib/api'
 import { useAction, useApi } from '@/lib/useApi'
 import { can, useSession } from '@/lib/session'
 import { checkLoan } from '@/lib/enquiryForm'
+import { checkUpload } from '@/lib/upload'
 import { EMPLOYMENT } from '@/lib/documents'
 import { dateTimeIN } from '@/lib/format'
 import type { Enquiry } from '@/lib/types'
 import { Indicative } from '@/pages/enquiry/Indicative'
 import { DocumentFields, LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
-import { AiReviewing, GROUP_TITLE, IncomeCheckResult, IncomePicker, ReadingRow, groupOf, type DocGroup, type IncomeType } from '@/pages/enquiry/IncomeProof'
+import { AiReviewing, DocumentsSummary, GROUP_TITLE, IncomeCheckResult, IncomePicker, ReadingRow, groupOf, incomeHelp, type DocGroup, type IncomeType } from '@/pages/enquiry/IncomeProof'
 
 const loanOf = (e: Enquiry): Loan => {
   const i = e.indicative.inputs
@@ -44,6 +45,7 @@ function Detail() {
   const [problem, setProblem] = useState<string | null>(null)
   const [rechecking, setRechecking] = useState(false)
   const [uploading, setUploading] = useState<DocGroup | null>(null)
+  const [uploadingFile, setUploadingFile] = useState('')  // "2 of 3" when several files were chosen
   const [converting, setConverting] = useState(false)  // documents move across and the AI verifies them before the application opens
   useEffect(() => { if (e) setLoan(loanOf(e)) }, [e])
 
@@ -79,26 +81,29 @@ function Detail() {
     return r
   }
 
+  // display only: the stored text is what a pass is matched on, so it stays as it was
+  const say = (text: string) => text.replace("the bank statement's credits", "the bank statement's monthly average is")
   const canPass = e.status === 'DRAFT' && can(me, 'document.verify')
   // one upload section (income proof, PAN card or ID proof): its documents, the problems they show (each can be checked and passed), an upload
   const docSection = (group: DocGroup) => {
     const docs = e.income_documents.filter((d) => groupOf(d.doc_type) === group)
     const problems = (e.problem_items ?? []).filter((p) => p.section === group)
     const passed = (e.passed_items ?? []).filter((p) => p.section === group)
-    const missing = (e.missing_id ?? []).filter((m) => (m === 'PAN card') === (group === 'pan'))
+    const missing = (e.missing_id ?? []).filter((m) => (m === 'PAN card' ? 'pan' : m.startsWith('Aadhaar') ? 'id' : 'income') === group)
     return (
       <section className="card space-y-3">
         <h2 className="section-head">{GROUP_TITLE[group]}</h2>
+        {group === 'income' && editable && <p className="text-sm text-muted-foreground">{incomeHelp(e.applicant.employment_type)}</p>}
         {problems.length > 0 && (
           <Banner tone="problem">
             <span className="font-medium">{problems.length === 1 ? 'A problem' : `${problems.length} problems`} found. Check against the original and pass it, or ask the customer for a correct copy:</span>
             <ul className="mt-2 space-y-2">
               {problems.map((p) => (
                 <li key={`${p.doc_id}-${p.text}`} className="flex flex-wrap items-center justify-between gap-2">
-                  <span>{p.doc_id ? `${p.kind}: ` : ''}{p.text}</span>
+                  <span>{p.doc_id ? `${p.kind}: ` : ''}{say(p.text)}</span>
                   {canPass && (
                     <ReasonDialog trigger={<Button size="sm"><BadgeCheck /> Verify and pass</Button>} title="Verify and pass"
-                      description={`${p.doc_id ? `${p.kind}: ` : ''}${p.text}. Passing it records your name and note; the application takes your decision with it.`}
+                      description={`${p.doc_id ? `${p.kind}: ` : ''}${say(p.text)}. Passing it records your name and note; the application takes your decision with it.`}
                       label="What did you check?" min={10} max={1000} initial="Checked against the original document; the difference is acceptable."
                       confirmLabel="Verify and pass"
                       onConfirm={(note) => run(() => api(`/enquiries/${e.id}/problems/pass`, { body: { doc_id: p.doc_id, text: p.doc_id ? null : p.text, note } }),
@@ -113,22 +118,27 @@ function Detail() {
           <ul className="space-y-1 text-xs text-muted-foreground">
             {passed.map((p) => (
               <li key={`${p.doc_id}-${p.text}`}>
-                <CheckCircle2 className="mr-1 inline size-3.5 text-good" />{p.doc_id ? `${p.kind}: ` : ''}{p.text}. Passed by {p.accepted?.by_name}: “{p.accepted?.note}”
+                <CheckCircle2 className="mr-1 inline size-3.5 text-good" />{p.doc_id ? `${p.kind}: ` : ''}{say(p.text)}. Passed by {p.accepted?.by_name}: “{p.accepted?.note}”
               </li>
             ))}
           </ul>
         )}
-        {group !== 'income' && missing.length > 0 && <Banner tone="watch">Still required before converting: {missing.join(' and ')}.</Banner>}
+        {missing.length > 0 && <Banner tone="watch">Still required before converting: {missing.join(' and ')}.</Banner>}
         {group === 'income' && e.indicative.income_check && <IncomeCheckResult check={e.indicative.income_check} customerId={e.applicant.customer_id} />}
         {docs.length > 0
           ? <ul className="divide-y divide-line">{docs.map((d) => <ReadingRow key={d.id} name={d.original_name} reading={d.reading} />)}</ul>
           : <p className="text-sm text-muted-foreground">{{ income: 'No income proof uploaded yet.', pan: 'No PAN card uploaded yet.', id: 'No Aadhaar, driving licence or passport uploaded yet.' }[group]}</p>}
-        {uploading === group && <AiReviewing label={{ income: 'the income proof', pan: 'the PAN card', id: 'the ID proof' }[group]} />}
+        {uploading === group && <AiReviewing key={uploadingFile} label={{ income: 'the income proof', pan: 'the PAN card', id: 'the ID proof' }[group] + uploadingFile} />}
         {editable && (
-          <IncomePicker group={group} busy={!!uploading} initial={docs[docs.length - 1]?.doc_type} onPick={async (type: IncomeType, file: File) => {
+          <IncomePicker group={group} employment={e.applicant.employment_type} busy={!!uploading} initial={docs[docs.length - 1]?.doc_type} onPick={async (type: IncomeType, files: File[]) => {
             setUploading(group)
-            await run(() => api(`/enquiries/${e.id}/documents?doc_type=${type}&file_name=${encodeURIComponent(file.name)}`, { method: 'PUT', file }),
-              { ok: 'Document read', onDone: reload })
+            for (const [i, file] of files.entries()) {  // one after another: each upload updates the same enquiry
+              setUploadingFile(files.length > 1 ? `, file ${i + 1} of ${files.length}` : '')
+              const bad = checkUpload(file, type)
+              if (bad) toast.error(`${file.name}: ${bad}`)
+              else await run(() => api(`/enquiries/${e.id}/documents?doc_type=${type}&file_name=${encodeURIComponent(file.name)}`, { method: 'PUT', file }),
+                { ok: files.length > 1 ? `${file.name} read` : 'Document read', onDone: reload })
+            }
             setUploading(null)
           }} />
         )}
@@ -156,7 +166,7 @@ function Detail() {
               confirmLabel="Close enquiry"
               onConfirm={(reason) => run(() => api(`/enquiries/${e.id}/close`, { body: { expected_version: e.version, reason } }), { ok: 'Enquiry closed', onDone: reload })} />
             {can(me, 'application.intake') && (
-              <ConfirmDialog trigger={<Button disabled={!!e.missing_id?.length} title={e.missing_id?.length ? `Upload the ID proof first: ${e.missing_id.join(' and ')}` : undefined}><FileCheck2 /> Convert to application</Button>} title="Convert to a formal application"
+              <ConfirmDialog trigger={<Button disabled={!!e.missing_id?.length} title={e.missing_id?.length ? `Upload first: ${e.missing_id.join(' and ')}` : undefined}><FileCheck2 /> Convert to application</Button>} title="Convert to a formal application"
                 body={<p>The customer has chosen to apply formally. This creates the application; documents, checks and assessment start from intake.</p>}
                 confirmLabel="Create application" onConfirm={convert} />
             )}
@@ -177,6 +187,8 @@ function Detail() {
         await run(() => api(`/enquiries/${e.id}/credit-check`, { body: { expected_version: e.version } }), { ok: 'Credit score checked', onDone: reload })
         setRechecking(false)
       } : undefined} />
+
+      <DocumentsSummary e={e} />
 
       {converting && <AiReviewing label="the documents as they move into the application" />}
       {docSection('income')}

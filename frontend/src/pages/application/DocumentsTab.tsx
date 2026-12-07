@@ -22,11 +22,11 @@ const ATTESTATION = 'I have checked every document against the originals and the
 const PASS_NOTE = 'Checked against the original document; the difference is acceptable.'
 
 // The documents page is split as at the enquiry: the PAN card, ID proof (Aadhaar, driving licence or passport), income proof, and anything
-// else (business or pension proof, supporting papers).
+// else (business proof, supporting papers).
 const SECTIONS = [
   { key: 'pan', title: 'PAN card', codes: ['PAN_CARD'] },
   { key: 'id', title: 'ID proof: Aadhaar, driving licence or passport', codes: ['ADDRESS_PROOF'] },
-  { key: 'income', title: 'Income proof', codes: ['ITR_1Y', 'ITR_2Y', 'BANK_STATEMENT_6M', 'SALARY_SLIPS_3M'] },
+  { key: 'income', title: 'Income proof', codes: ['ITR_1Y', 'ITR_2Y', 'BANK_STATEMENT_6M', 'SALARY_SLIPS_3M', 'PENSION_PROOF'] },
   { key: 'other', title: 'Other documents', codes: [] as string[] },
 ] as const
 const sectionOf = (code: string) => SECTIONS.find((s) => (s.codes as readonly string[]).includes(code))?.key ?? 'other'
@@ -51,24 +51,23 @@ function UploadRow({ appId, code, accepts, onDone }: { appId: string; code: stri
   const [busy, setBusy] = useState(false)
   const input = useRef<HTMLInputElement>(null)
 
-  async function pick(f: File | undefined) {
-    if (!f) return
-    const problem = checkUpload(f, code)
-    if (problem) {
-      toast.error(problem)
-      return
-    }
+  async function pick(files: File[]) {
     setBusy(true)
-    try {
-      await api(`/applications/${appId}/documents?requirement=${code}&doc_type=${docType}&file_name=${encodeURIComponent(f.name)}`, { method: 'PUT', file: f })
-      toast.success(`${f.name} uploaded; the AI is reading it now`)
-      onDone()
-    } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : 'Upload failed.')
-    } finally {
-      setBusy(false)
-      if (input.current) input.current.value = ''
+    for (const f of files) {  // one file's problem is shown and the rest still go up
+      const problem = checkUpload(f, code)
+      if (problem) {
+        toast.error(`${f.name}: ${problem}`)
+        continue
+      }
+      try {
+        await api(`/applications/${appId}/documents?requirement=${code}&doc_type=${docType}&file_name=${encodeURIComponent(f.name)}`, { method: 'PUT', file: f })
+        toast.success(`${f.name} uploaded; the AI is reading it now`)
+        onDone()
+      } catch (e) {
+        toast.error(`${f.name}: ${e instanceof ApiError ? e.message : 'Upload failed.'}`)
+      }
     }
+    setBusy(false)
   }
 
   return (
@@ -79,7 +78,7 @@ function UploadRow({ appId, code, accepts, onDone }: { appId: string; code: stri
         </select>
       )}
       <input ref={input} type="file" accept={code === 'PHOTOGRAPH' ? 'image/png,image/jpeg' : 'application/pdf,image/png,image/jpeg'} hidden
-        onChange={(e) => pick(e.target.files?.[0])} data-requirement={code} />
+        multiple={sectionOf(code) === 'income'} onChange={(e) => { const files = [...(e.target.files ?? [])]; e.target.value = ''; void pick(files) }} data-requirement={code} />
       <Button size="sm" variant="outline" disabled={busy} onClick={() => input.current?.click()}>
         {busy ? <Loader2 className="animate-spin" /> : <Upload />} Upload
       </Button>

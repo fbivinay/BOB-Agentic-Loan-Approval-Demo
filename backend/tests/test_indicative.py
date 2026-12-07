@@ -26,7 +26,7 @@ def codes(docs: list) -> set:
 def test_every_estimate_is_labelled_not_an_offer_and_names_its_policy():
     e = ind.estimate(RS, inp())
     assert "not a loan offer" in e["disclaimer"].lower() and "credit profile" in e["disclaimer"].lower()
-    assert e["policy"].startswith("baroda_personal_loan #14")
+    assert e["policy"].startswith("baroda_personal_loan #15")
 
 
 def test_the_estimate_takes_no_bureau_or_external_check_input():
@@ -80,35 +80,22 @@ def test_flags_are_notes_for_the_formal_stage_not_rejections():
         assert any(word in n.lower() for n in e["notes"]) and e["likely_eligible"]
 
 
-def test_documents_follow_employment_and_existing_customers_earn_waivers():
-    # salary credited to this bank (ticked): no statement, so the income proof is satisfied; an ITR and slips are still taken if brought.
-    # ID proof (PAN and a second ID) is asked of everyone since v14, existing customers with current KYC too
-    d = ind.estimate(RS, inp())["documents"]
-    assert codes(d["required"]) == {"PAN_CARD", "ADDRESS_PROOF"} and d["any_of"] == []
-    assert codes(d["waived"]) == {"BANK_STATEMENT_6M"}
-    assert [x["code"] for x in d["optional"]] == ["ITR_2Y", "SALARY_SLIPS_3M"]
-    # not ticked: income proof is two years of ITR or the statement of the salary account, with slips alongside if the customer has them
-    paid_elsewhere = ind.estimate(RS, inp(income_at_bob=False))["documents"]
-    assert [(g["group"], [o["code"] for o in g["options"]]) for g in paid_elsewhere["any_of"]] == [("INCOME", ["ITR_2Y", "BANK_STATEMENT_6M"])]
-    assert codes(paid_elsewhere["optional"]) == {"SALARY_SLIPS_3M"} and "BANK_STATEMENT_6M" not in codes(paid_elsewhere["waived"])
-    # a new-to-bank person never earns the waiver, whatever the flag says; self-employed: no slips, business proof required
-    ntb = ind.estimate(RS, inp(bank_relationship="NTB", kyc_current=True, income_at_bob=True, employment_type="SELF_EMPLOYED_BUSINESS"))["documents"]
-    assert codes(ntb["required"]) == {"PAN_CARD", "ADDRESS_PROOF", "BUSINESS_PROOF"} and ntb["waived"] == []
-    assert [o["code"] for o in ntb["any_of"][0]["options"]] == ["ITR_2Y", "BANK_STATEMENT_6M"] and ntb["optional"] == []
-    expired = ind.estimate(RS, inp(kyc_current=False))["documents"]
-    assert {"PAN_CARD", "ADDRESS_PROOF"} <= codes(expired["required"])
-    assert "PENSION_PROOF" in codes(ind.estimate(RS, inp(employment_type="PENSIONER"))["documents"]["required"])
+def test_everyone_brings_id_proof_and_the_bank_statement_and_the_rest_follows_employment():
+    everyone = {"PAN_CARD", "ADDRESS_PROOF", "BANK_STATEMENT_6M"}  # v15: existing customers with current KYC and salary paid in here too
+    for here in (True, False):
+        d = ind.estimate(RS, inp(income_at_bob=here))["documents"]
+        assert codes(d["required"]) == everyone and d["any_of"] == d["waived"] == []
+        assert [x["code"] for x in d["optional"]] == ["ITR_2Y", "SALARY_SLIPS_3M", "PENSION_PROOF"]
+    business = ind.estimate(RS, inp(bank_relationship="NTB", employment_type="SELF_EMPLOYED_BUSINESS"))["documents"]
+    assert codes(business["required"]) == everyone | {"ITR_2Y", "BUSINESS_PROOF"} and codes(business["optional"]) == {"PENSION_PROOF"}
+    pension = ind.estimate(RS, inp(employment_type="PENSIONER"))["documents"]
+    assert codes(pension["required"]) == everyone | {"PENSION_PROOF"} and codes(pension["optional"]) == {"ITR_2Y"}
 
 
 def test_missing_documents_are_what_is_required_minus_what_the_customer_has():
     d = ind.estimate(RS, replace(inp(), documents_available=frozenset({"ITR_2Y", "PAN_CARD"})))["documents"]
     assert codes(d["available"]) == {"ITR_2Y", "PAN_CARD"}
-    assert codes(d["missing"]) == {"ADDRESS_PROOF"}  # the second ID; optional slips are never missing
-    ids = {"PAN_CARD", "ADDRESS_PROOF"}
-    elsewhere = ind.estimate(RS, replace(inp(income_at_bob=False), documents_available=frozenset(ids)))["documents"]
-    assert codes(elsewhere["missing"]) == {"INCOME"}  # the income proof: one entry for the group
-    with_itr = ind.estimate(RS, replace(inp(income_at_bob=False), documents_available=frozenset(ids | {"ITR_2Y"})))["documents"]
-    assert with_itr["missing"] == [] and codes(with_itr["available"]) == ids | {"ITR_2Y"}
+    assert codes(d["missing"]) == {"ADDRESS_PROOF", "BANK_STATEMENT_6M"}  # optional slips are never missing
 
 
 def test_the_bank_salary_record_counts_only_when_ticked():

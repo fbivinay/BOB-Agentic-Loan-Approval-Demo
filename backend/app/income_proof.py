@@ -1,4 +1,4 @@
-"""Income proof at the enquiry: read an ITR, salary slip or bank statement and keep just the main figures.
+"""Income proof at the enquiry: read an ITR, salary slip, bank statement or pension order and keep just the main figures.
 
 The same reading as an application document (docproc): a PDF's own text layer, then the AI extracts the fields; a scan or photo is read by
 the AI from the image; the dataset's degraded scans use their prepared values. Every figure is the AI's reading, unverified until a person
@@ -12,17 +12,24 @@ from decimal import Decimal, InvalidOperation
 from app import docproc
 
 LABEL = {"ITR": "Income tax return", "SALARY_SLIP": "Salary slip", "BANK_STATEMENT": "Bank statement", "PAN_CARD": "PAN card",
-         "AADHAAR_MASKED": "Aadhaar (masked)", "PASSPORT": "Passport", "DRIVING_LICENCE": "Driving licence"}
+         "AADHAAR_MASKED": "Aadhaar (masked)", "PASSPORT": "Passport", "DRIVING_LICENCE": "Driving licence", "PENSION_ORDER": "Pension proof"}
 REQUIREMENT = {"ITR": "ITR_2Y", "SALARY_SLIP": "SALARY_SLIPS_3M", "BANK_STATEMENT": "BANK_STATEMENT_6M", "PAN_CARD": "PAN_CARD",
-               "AADHAAR_MASKED": "ADDRESS_PROOF", "PASSPORT": "ADDRESS_PROOF", "DRIVING_LICENCE": "ADDRESS_PROOF"}  # where it goes in the application
+               "AADHAAR_MASKED": "ADDRESS_PROOF", "PASSPORT": "ADDRESS_PROOF", "DRIVING_LICENCE": "ADDRESS_PROOF", "PENSION_ORDER": "PENSION_PROOF"}  # where it goes in the application
 SECOND_ID = ("AADHAAR_MASKED", "DRIVING_LICENCE", "PASSPORT")  # with the PAN card, one of these is required before an enquiry becomes an application
 
 
-def missing_id(docs: list[dict]) -> list[str]:
-    """The ID proof still to upload: the PAN card, and one of masked Aadhaar, passport or driving licence."""
+def missing_id(docs: list[dict], employment: str | None = None) -> list[str]:
+    """What is still to upload before an enquiry becomes an application: the PAN card, one of masked Aadhaar, passport or driving licence,
+    and the income proof: the 6-month bank statement for everyone, with the ITR for the self-employed and the pension proof for a pensioner."""
     have = {d["doc_type"] for d in docs}
-    return ([] if "PAN_CARD" in have else ["PAN card"]) + ([] if have & set(SECOND_ID) else ["Aadhaar, driving licence or passport"])
-MISMATCH_PERCENT = 15  # salary slips and the bank statement's credits further apart than this: the income is flagged
+    income = ["BANK_STATEMENT"] + (["ITR"] if (employment or "").startswith("SELF_EMPLOYED") else ["PENSION_ORDER"] if employment == "PENSIONER" else [])
+    return (([] if "PAN_CARD" in have else ["PAN card"]) + ([] if have & set(SECOND_ID) else ["Aadhaar, driving licence or passport"])
+            + [LABEL[t] for t in income if t not in have])
+
+
+MISMATCH_PERCENT = 15  # salary slips (or the pension) and the bank statement's credits further apart than this: the income is flagged
+STATEMENT_MONTHS = 6  # the bank statement must cover this many months
+ITR_MISMATCH_PERCENT = 30  # the ITR's income is before tax, so it may be this much above the credits (demo assumption)
 
 
 class NotRead(Exception):
@@ -132,6 +139,8 @@ def summarise(doc_type: str, f: dict, applicant: dict | str) -> dict:
         gross = _num(f.get("gross_total_income"))
         name, issuer, period, basis = f.get("name"), None, f"Assessment year {f['assessment_year']}" if f.get("assessment_year") else None, "gross total income ÷ 12"
         monthly, extra = (gross / 12).quantize(Decimal("1")) if gross else None, {"gross_total_income": f.get("gross_total_income"), "pan": f.get("pan")}
+    elif doc_type == "PENSION_ORDER":
+        name, issuer, period, monthly, basis, extra = f.get("pensioner_name"), None, None, _num(f.get("monthly_pension")), "monthly pension", {}
     else:
         months = docproc.statement_months(f.get("period"))
         total, emis = _num(f.get("income_credit_total")), _num(f.get("emi_debit_total"))
@@ -161,27 +170,34 @@ def problem_items(docs: list[dict]) -> tuple[list[dict], list[dict]]:
 
 
 def cross_check(docs: list[dict]) -> list[str]:
-    """Problems across documents: salary slips (net pay) against the bank statement's income credits, which should agree."""
+    """Problems across documents: each kind of income proof against the bank statement's income credits. Salary slips (net pay) and the
+    pension should agree with them; the latest ITR is income before tax, so it is flagged only when well above them. And a bank statement
+    that covers fewer than 6 months (several statements are added up)."""
     def avg(kind):
         v = [Decimal(d["reading"]["monthly_income"]) for d in docs if d["doc_type"] == kind and (d.get("reading") or {}).get("monthly_income")]
         return sum(v) / len(v) if v else None
-    slips, statement = avg("SALARY_SLIP"), avg("BANK_STATEMENT")
-    if not slips or not statement:
-        return []
-    diff = (slips - statement) * 100 / statement
-    if abs(diff) <= MISMATCH_PERCENT:
-        return []
-    return [f"Salary slips show {slips:,.0f} a month, the bank statement's credits {statement:,.0f}: "
-            f"{abs(diff):.0f}% {'higher' if diff > 0 else 'lower'}"]
+    itrs = [d["reading"] for d in docs if d["doc_type"] == "ITR" and (d.get("reading") or {}).get("monthly_income")]
+    itr = Decimal(max(itrs, key=lambda r: r.get("period") or "")["monthly_income"]) if itrs else None
+    statement, out = avg("BANK_STATEMENT"), []
+    months = [d["reading"]["months"] for d in docs if d["doc_type"] == "BANK_STATEMENT" and (d.get("reading") or {}).get("months")]
+    if months and sum(months) < STATEMENT_MONTHS:  # ponytail: overlapping statements count twice; compare the actual months if that matters
+        out.append(f"Bank statement covers {sum(months)} month{'s' if sum(months) > 1 else ''}, {STATEMENT_MONTHS} are required")
+    for what, income in (("Salary slips show", avg("SALARY_SLIP")), ("Pension proof shows", avg("PENSION_ORDER")), ("Income tax return shows", itr)):
+        if not income or not statement:
+            continue
+        diff = (income - statement) * 100 / statement
+        if (diff > ITR_MISMATCH_PERCENT) if income is itr else (abs(diff) > MISMATCH_PERCENT):
+            out.append(f"{what} {income:,.0f} a month, the bank statement's credits {statement:,.0f}: {abs(diff):.0f}% {'higher' if diff > 0 else 'lower'}")
+    return out
 
 
 def document_income(docs: list[dict]) -> tuple[Decimal | None, str | None]:
     """The monthly income the enquiry uses, in the order the bank checks it: the latest ITR, then salary slips (their average), then the
-    bank statement. From the AI's reading: unverified."""
+    bank statement, then the pension order. From the AI's reading: unverified."""
     read = [d for d in docs if (d.get("reading") or {}).get("monthly_income")]
-    for kind in ("ITR", "SALARY_SLIP", "BANK_STATEMENT"):
+    for kind in ("ITR", "SALARY_SLIP", "BANK_STATEMENT", "PENSION_ORDER"):
         found = [Decimal(d["reading"]["monthly_income"]) for d in read if d["doc_type"] == kind]
         if found:
-            value = found[-1] if kind == "ITR" else (sum(found) / len(found)).quantize(Decimal("1"))
+            value = found[-1] if kind in ("ITR", "PENSION_ORDER") else (sum(found) / len(found)).quantize(Decimal("1"))
             return value, LABEL[kind]
     return None, None

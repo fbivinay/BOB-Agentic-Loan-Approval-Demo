@@ -96,7 +96,7 @@ export function SummaryTab({ app, reload }: TabProps) {
                   { ok: 'Saved', onDone: reload })} />
               <span>
                 Salary is credited to this Bank of Baroda account
-                <span className="block text-xs text-muted-foreground">Then no bank statement is needed, and the bank's own record of the salary is used.</span>
+                <span className="block text-xs text-muted-foreground">Then the bank's own record of the salary is used too.</span>
               </span>
             </label>
           )}

@@ -18,15 +18,11 @@ Expected score: **-1 (no credit history)**
 
 Salary paid into this Bank of Baroda account: **No** - leave the tick off (ticking it shows that no salary is paid into this bank).
 
-Upload: Bank statement (6 months).pdf.
+Upload: Pension payment order.pdf, Bank statement (6 months).pdf.
 
 ## 5. ID proof
 
 Upload: PAN card.pdf, Aadhaar (masked).pdf.
-
-## Application (after converting)
-
-Upload the rest against the checklist: pension payment order.
 
 ## Planted problem
 

@@ -109,8 +109,8 @@ def create(api, **body):
 
 
 def id_proof(c, e):
-    """Uploads the PAN card and masked Aadhaar to the enquiry, which conversion needs. Returns the enquiry."""
-    for doc_type in ("PAN_CARD", "AADHAAR_MASKED"):
+    """Uploads the PAN card, masked Aadhaar and bank statement to the enquiry, which conversion needs. Returns the enquiry."""
+    for doc_type in ("PAN_CARD", "AADHAAR_MASKED", "BANK_STATEMENT"):
         r = c.put(f"/enquiries/{e['id']}/documents", params={"doc_type": doc_type, "file_name": f"{doc_type}.pdf"},
                   content=b"%PDF-1.4\n" + doc_type.encode() + b"\n%%EOF\n", headers={"Content-Type": "application/pdf"})
         assert r.status_code in (200, 201), r.text
@@ -132,7 +132,7 @@ def test_customer_search_is_for_staff_who_take_enquiries(api):
 
 
 # ---------------------------------------------------------------- create
-def test_existing_customer_enquiry_is_prefilled_from_bank_records_with_waivers(api, env):
+def test_existing_customer_enquiry_is_prefilled_from_bank_records(api, env):
     before = counts(env)
     r = create(api.as_("LOAN_OFFICER"), customer_id="BOB-C0027", income_credited_here=True, documents_available=["PAN_CARD"])
     assert r.status_code == 201, r.text
@@ -141,8 +141,7 @@ def test_existing_customer_enquiry_is_prefilled_from_bank_records_with_waivers(a
     assert e["applicant"] == {"customer_id": "BOB-C0027", "relationship": "ETB", "full_name": "Kavya Sharma", "mobile": "9845012376", "employment_type": "SALARIED_PRIVATE"}
     ind = e["indicative"]
     assert "not a loan offer" in ind["disclaimer"].lower() and ind["rate_range_percent"] == ["10.50", "13.00"] and ind["existing_emis"] == "5400"
-    assert {d["code"] for d in e["documents"]["waived"]} == {"BANK_STATEMENT_6M"}
-    assert {d["code"] for d in e["documents"]["missing"]} == {"ADDRESS_PROOF"}
+    assert e["documents"]["waived"] == [] and {d["code"] for d in e["documents"]["missing"]} == {"ADDRESS_PROOF", "BANK_STATEMENT_6M"}
     assert counts(env) == before  # a draft starts nothing: no application, agent run, job, decision or document
     a = env["admin"].execute("SELECT * FROM audit_events WHERE event_type = 'ENQUIRY_INSERT' AND entity_id = %s", (e["id"],)).fetchone()
     assert (a["actor_type"], str(a["actor_id"]), a["actor_role"]) == ("STAFF", str(env["LOAN_OFFICER"].user_id), "LOAN_OFFICER")
@@ -151,9 +150,20 @@ def test_existing_customer_enquiry_is_prefilled_from_bank_records_with_waivers(a
 def test_self_employed_customer_with_expired_kyc_must_bring_identity_and_business_proof(api):
     e = create(api.as_("LOAN_OFFICER"), customer_id="BOB-C0118", income_credited_here=True).json()
     req = {d["code"] for d in e["documents"]["required"]}
-    assert {"PAN_CARD", "ADDRESS_PROOF", "BUSINESS_PROOF"} <= req and "SALARY_SLIPS_3M" not in req
-    assert {d["code"] for d in e["documents"]["waived"]} == {"BANK_STATEMENT_6M"}  # ticked: business receipts are credited to this account
-    assert [d["code"] for d in e["documents"]["optional"]] == ["ITR_2Y"]  # still taken first when the customer brings it
+    assert {"PAN_CARD", "ADDRESS_PROOF", "BANK_STATEMENT_6M", "ITR_2Y", "BUSINESS_PROOF"} <= req and "SALARY_SLIPS_3M" not in req
+    assert [d["code"] for d in e["documents"]["optional"]] == ["PENSION_PROOF"]
+
+
+def test_a_self_employed_enquiry_converts_only_with_the_itr_and_a_pension_order_is_accepted(api, files):
+    lo = api.as_("LOAN_OFFICER")
+    e = id_proof(lo, create(lo, customer_id="BOB-C0118").json())
+    go = lambda: lo.post(f"/enquiries/{e['id']}/convert", json={"expected_version": e["version"], "confirm": True})  # noqa: E731
+    assert e["missing_id"] == ["Income tax return"] and go().status_code == 409
+    for n, kind in enumerate(("PENSION_ORDER", "ITR")):
+        r = lo.put(f"/enquiries/{e['id']}/documents", params={"doc_type": kind, "file_name": "a.pdf"}, content=b"%PDF-1.4 " + bytes([65 + n]) * 60, headers={"Content-Type": "application/pdf"})
+        assert r.status_code == 201, r.text
+        e = r.json()
+    assert e["missing_id"] == [] and go().status_code == 201
 
 
 def test_new_to_bank_enquiry_registers_the_person_and_carries_the_premium(api, env):
@@ -210,11 +220,11 @@ def test_draft_is_saved_found_again_and_updated_with_version_checks(api):
 
 # ---------------------------------------------------------------- convert and close
 def test_conversion_needs_the_id_proof_is_explicit_atomic_and_starts_only_intake(api, env, files):
-    e = create(api.as_("LOAN_OFFICER"), customer_id="BOB-C0027").json()
+    e = create(api.as_("LOAN_OFFICER"), customer_id="BOB-C0027", income_credited_here=True).json()
     assert api.post(f"/enquiries/{e['id']}/convert", json={"expected_version": 1, "confirm": False}).status_code == 422
     assert api.post(f"/enquiries/{e['id']}/convert", json={"expected_version": 0, "confirm": True}).status_code == 409
     r = api.post(f"/enquiries/{e['id']}/convert", json={"expected_version": 1, "confirm": True})
-    assert r.status_code == 409 and "ID proof" in r.json()["detail"]
+    assert r.status_code == 409 and "PAN card" in r.json()["detail"]
     e = id_proof(api, e)
     before = counts(env)
     r = api.post(f"/enquiries/{e['id']}/convert", json={"expected_version": e["version"], "confirm": True})
@@ -222,7 +232,7 @@ def test_conversion_needs_the_id_proof_is_explicit_atomic_and_starts_only_intake
     app_ = r.json()
     assert app_["status"] == "INTAKE" and app_["reference"].startswith("APP-")
     after = counts(env)
-    assert after["applications"] == before["applications"] + 1 and after["documents"] == before["documents"] + 2  # the ID proof is carried over
+    assert after["applications"] == before["applications"] + 1 and after["documents"] == before["documents"] + 3  # the ID proof and the statement are carried over
     assert {k: after[k] for k in ("agent_runs", "decisions", "discrepancies")} == {k: before[k] for k in ("agent_runs", "decisions", "discrepancies")}
     terms = env["admin"].execute("SELECT kind, amount, rate_bp, tenure_months FROM application_terms WHERE application_id = %s", (app_["application_id"],)).fetchall()
     assert terms == [{"kind": "REQUESTED", "amount": Decimal("400000.00"), "rate_bp": 1300, "tenure_months": 36}]

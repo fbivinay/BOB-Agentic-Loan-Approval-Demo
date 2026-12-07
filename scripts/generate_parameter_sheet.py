@@ -90,6 +90,7 @@ def build() -> str:
         "7. **Income proof (version 10)**: income tax returns for the last two years first; otherwise a six-month statement of the account the income is credited to, with salary slips for the last three months alongside it when the customer has them. The statement is not needed when staff tick that the income is credited to the customer's Bank of Baroda account: being an existing customer does not mean the salary is paid in here, so the bank's own salary records count only when ticked.",
         "8. **No credit score (version 11)**: an applicant without a credit score (shown as -1) is priced at the no-score rate and given a loan only if all EMIs, existing and the new one, stay within 40% of net income (`foir.max_percent_no_score`), against 50% for an applicant with a score. The enquiry now shows the credit score from this month's credit profile, so the rate is one figure, not a range.",
         "9. **No photograph (version 12)**: a passport-size photograph is no longer asked for.",
+        "10. **Bank statement for everyone (version 15)**: a six-month bank statement is required from every customer, also when the income is credited to Bank of Baroda (this replaces item 7's alternatives and waiver). Income tax returns are required from the self-employed and the pension payment order from pensioners.",
         "",
     ]
     return "\n".join(lines)

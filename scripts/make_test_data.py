@@ -126,6 +126,7 @@ def documents(folder: Path, c: dict, e: dict, rel: str, problem: str | None, pai
         (folder / "Pension payment order.pdf").write_bytes(td.certificate("Pension Payment Order", [
             ("Pensioner", name), ("PPO number", f"PPO-{abs(hash(c['customer_id'])) % 10**8:08d}"),
             ("Monthly pension (Rs)", f"{high if problem == 'INCOME_MISMATCH' else net:,}"), ("Paying bank", bank)]))
+        income_files.append("Pension payment order.pdf")
         doc = "pension payment order"
         (folder / "Bank statement (6 months).pdf").write_bytes(td.bank_statement(name, bank, account, six, net, "PENSION CREDIT PPO", c["customer_id"]))
         income_files.append("Bank statement (6 months).pdf")
@@ -143,7 +144,7 @@ def readme(folder: Path, c: dict, e: dict, rel: str, score: str, files: list[str
         salary = [f"Salary paid into this Bank of Baroda account: **Yes** - {st['payer']}, about {st['average']:,} a month. Tick it, enter a declared "
                   f"income (try {st['average']:,} to see it match, or {int(st['average'] * 14 // 10):,} to see it differ) and check it.", ""] if st["average"] else [
                   "Salary paid into this Bank of Baroda account: **No** - leave the tick off (ticking it shows that no salary is paid into this bank).", ""]
-    rest = ["business proof (registration certificate)"] if job.startswith("SELF") else ["pension payment order"] if job == "PENSIONER" else []
+    rest = ["business proof (registration certificate)"] if job.startswith("SELF") else []
     (folder / "README.md").write_text("\n".join([
         f"# {c['full_name']}", "", f"{REL[rel][:-1]} · {JOB[job]} · {e.get('employer_name') or ''}", "",
         "## 1. Who is asking", "", *how, "", "## 2. Loan", "", f"Amount **{AMOUNT}**, tenure **{TENURE}** months.", "",
@@ -170,7 +171,7 @@ def main() -> int:
             (base / OTHER / "README.md").write_text(
                 "# Other income\n\nThe app has six employment types, so there is no separate customer here. Someone living on other income (rent, "
                 "freelance work, agriculture, interest) is registered as Self-employed (professional) and proves the income with income tax returns "
-                "for the last 2 years or a 6-month bank statement: use the folder 5 Self-employed professional.\n", encoding="utf-8")
+                "for the last 2 years: use the folder 5 Self-employed professional.\n", encoding="utf-8")
             for job, jf in JOB_FOLDER.items():
                 (base / jf).mkdir(parents=True, exist_ok=True)
                 pool = [cid for cid in sorted(cust) if cust[cid]["bank_relationship"] == rel and emp.get(cid, {}).get("employment_type") == job
