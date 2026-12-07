@@ -19,7 +19,7 @@ const STATUS: ColumnDef<QueueRow> = { accessorKey: 'status', header: 'Status', c
   <span className="flex flex-wrap items-center gap-1.5">
     <StatusPill status={q.status} />
     {q.referral && q.status === 'FORWARDED' && <span title={q.referral.note ?? undefined}><Pill tone="watch">For Branch Manager</Pill></span>}
-    {q.processed_by_me && <span title="Four-eyes: you processed this application, so another manager decides it"><Pill>Processed by you</Pill></span>}
+    {q.processed_by_me && <span title="You processed this application, so another manager verifies it"><Pill>Processed by you</Pill></span>}
   </span>
 ) }
 

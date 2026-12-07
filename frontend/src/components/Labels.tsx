@@ -24,8 +24,8 @@ export function MethodChip({ method }: { method: string | null | undefined }) {
   )
 }
 
-/** A full-width notice. Text the API supplies as a label goes in verbatim. */
-export function Banner({ tone = 'neutral', children, className }: { tone?: Tone | 'brand'; children: ReactNode; className?: string }) {
+/** A full-width notice. Text the API supplies as a label goes in verbatim. `hint`: a short explanation shown on the icon (mouse or keyboard). */
+export function Banner({ tone = 'neutral', children, className, hint }: { tone?: Tone | 'brand'; children: ReactNode; className?: string; hint?: string }) {
   const styles = {
     brand: 'border-brand/30 bg-brand-tint text-brand-deep', good: 'border-good/30 bg-good-bg text-good', watch: 'border-watch/30 bg-watch-bg text-watch',
     problem: 'border-problem/30 bg-problem-bg text-problem', neutral: 'border-border bg-surface/70 text-ink-2',
@@ -33,7 +33,12 @@ export function Banner({ tone = 'neutral', children, className }: { tone?: Tone 
   const Icon = tone === 'problem' || tone === 'watch' ? AlertTriangle : Info
   return (
     <div role="note" className={cn('flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed', styles, className)}>
-      <Icon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+      {hint ? (
+        <button type="button" aria-label={hint} className="group relative mt-0.5 shrink-0 cursor-help rounded-full">
+          <Icon className="size-3.5" aria-hidden="true" />
+          <span aria-hidden="true" className="pointer-events-none absolute bottom-full -left-2 z-20 mb-2 w-64 rounded-lg bg-ink px-3 py-2 text-left text-xs font-normal text-white opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus:opacity-100">{hint}</span>
+        </button>
+      ) : <Icon className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />}
       <div>{children}</div>
     </div>
   )

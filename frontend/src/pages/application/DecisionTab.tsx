@@ -177,7 +177,7 @@ export function DecisionTab({ app, reload }: TabProps) {
           </Banner>
         )}
         {A.four_eyes && ['FORWARDED', 'UNDER_REVIEW', 'RECONSIDERATION'].includes(r.application.status) && (
-          <Banner tone="brand">Four-eyes: another manager decides this one.</Banner>
+          <Banner tone="brand" hint="Four-eyes rule: two people check every loan. One prepares it, another approves it.">Sent for review. To be verified by {r.application.referral?.to_role === 'BRANCH_MANAGER' ? 'the Branch Manager' : 'an Assistant Manager or Branch Manager'}.</Banner>
         )}
         {A.approve && !cur && <Banner tone="watch">No eligible amount, so no terms to approve.</Banner>}
       </section>
