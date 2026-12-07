@@ -1,11 +1,13 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { reloadIfNewBuild } from '@/lib/version'
-import { LogOut, Settings } from 'lucide-react'
+import { ChevronRight, FileText, LogOut, Settings, ShieldCheck } from 'lucide-react'
 import { Suspense, useEffect, useRef, useState } from 'react'
 import { Logo } from '@/components/Logo'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { LegalDialog, PRIVACY, TERMS } from '@/components/Legal'
 import { navFor } from '@/lib/nav'
 import { prefetchFirstScreens } from '@/lib/prefetch'
 import { ROLE_LABEL, useSession } from '@/lib/session'
@@ -73,6 +75,7 @@ export function AppShell() {
   const { me, signOut } = useSession()
   const navigate = useNavigate()
   const [confirm, setConfirm] = useState(false)
+  const [legal, setLegal] = useState<typeof TERMS | null>(null)
   const panel = useRef<HTMLDivElement>(null)
   const { pathname } = useLocation()
   useEffect(() => { panel.current?.scrollTo({ top: 0 }); void reloadIfNewBuild() }, [pathname])
@@ -108,17 +111,33 @@ export function AppShell() {
           ))}
         </nav>
         <div className="space-y-0.5 p-3">
-          <NavLink to="/settings" className={link}>
-            <Settings className="size-4" />
-            Settings
-          </NavLink>
-          <button type="button" onClick={() => setConfirm(true)} className={link({ isActive: false }) + ' w-full'}>
+          {/* Settings opens upwards with the two documents. modal={false}: a dialog opened from it keeps the page clickable afterwards. */}
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <button type="button" className={link({ isActive: false }) + ' w-full data-[state=open]:bg-zinc-100 data-[state=open]:text-zinc-900'}>
+                <Settings className="size-4" />
+                Settings
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent side="top" sideOffset={8} className="rounded-xl p-1.5 shadow-lg">
+              {[{ doc: TERMS, Icon: FileText }, { doc: PRIVACY, Icon: ShieldCheck }].map(({ doc, Icon }) => (
+                <DropdownMenuItem key={doc.title} onSelect={() => setLegal(doc)} className="gap-2.5 px-2.5 py-2">
+                  <Icon className="text-muted-foreground" />
+                  {doc.title}
+                  <ChevronRight className="ml-auto text-muted-foreground" />
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <button type="button" onClick={() => setConfirm(true)}
+            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-destructive transition-colors hover:bg-destructive/10">
             <LogOut className="size-4" />
             Sign out
           </button>
         </div>
       </aside>
 
+      <LegalDialog doc={legal} onClose={() => setLegal(null)} />
       <Dialog open={confirm} onOpenChange={setConfirm}>
         <DialogContent className="sm:max-w-xs">
           <DialogHeader>

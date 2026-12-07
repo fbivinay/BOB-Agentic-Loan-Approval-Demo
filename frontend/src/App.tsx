@@ -28,7 +28,6 @@ const Kyc = page(() => import('@/pages/Kyc'), 'Kyc')
 const KycDetail = page(() => import('@/pages/KycDetail'), 'KycDetail')
 const Disbursements = page(() => import('@/pages/Disbursements'), 'Disbursements')
 const Analytics = page(() => import('@/pages/Analytics'), 'Analytics')
-const Settings = page(() => import('@/pages/Settings'), 'Settings')
 const Approach = page(() => import('@/pages/public/Approach'), 'Approach')
 const Architecture = page(() => import('@/pages/public/Architecture'), 'Architecture')
 const PolicyUpdates = page(() => import('@/pages/public/PolicyUpdates'), 'PolicyUpdates')
@@ -63,7 +62,6 @@ export default function App() {
                 <Route path="/kyc/:id" element={<KycDetail />} />
                 <Route path="/disbursements" element={<Disbursements />} />
                 <Route path="/analytics" element={<Analytics />} />
-                <Route path="/settings" element={<Settings />} />
                 <Route path="*" element={<NotFound />} />
               </Route>
             </Route>
