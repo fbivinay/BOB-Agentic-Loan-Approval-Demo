@@ -22,7 +22,7 @@ Sign-ins are the three one-click demo accounts: Loan Officer, Assistant Manager,
 
 | Step | What to show | Endpoint |
 |---|---|---|
-| 1 | Review queue: the forwarded file with the AI recommendation and the eligible amount. Claim it. | `GET /review/queue`, `POST .../claim` |
+| 1 | Overview, Needs you: the forwarded file with the AI recommendation and the eligible amount. Claim it. | `GET /review/queue`, `POST .../claim` |
 | 2 | Review view: "AI recommendation, human decides", the reasons, eligible and current terms with EMI, and the demo limits. | `GET .../review` |
 | 3 | Approve the exact terms shown. The sanction pack is generated, the status becomes SANCTIONED, and the approval email goes to the test inbox with three PDFs. | `POST .../decision` |
 | 4 | Try declining a recommended case without a reason: refused. With a reason: recorded as an override. | `POST .../decision` |

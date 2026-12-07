@@ -385,7 +385,7 @@ def autofill_intake(app_id: UUID, staff: Staff = Depends(require_permission("app
 
 STEP = {"DOCS_PENDING": "Intake completed", "DISCREPANCY": "Discrepancy found", "DOCS_VERIFIED": "Documents confirmed", "AI_ASSESSED": "AI assessment done",
         "FORWARDED": "Sent for review", "UNDER_REVIEW": "Review started", "APPROVED": "Approved", "DECLINED": "Declined", "RECONSIDERATION": "Reconsideration",
-        "SANCTIONED": "Sanction letter issued", "DISBURSED": "Loan disbursed", "APPLICATION_TAKEOVER": "Taken over", "REFERRED_TO_BRANCH_MANAGER": "Referred to the Branch Manager",
+        "SANCTIONED": "Sanction letter issued", "DISBURSED": "Loan disbursed", "APPLICATION_TAKEOVER": "Taken over", "REFERRED_TO_BRANCH_MANAGER": "Forwarded to the Branch Manager",
         "TERM_CHANGE": "Terms adjusted", "DECISION_OVERRIDE": "Decision differs from the AI's"}
 TONE = {"DISCREPANCY": "watch", "DECLINED": "problem", "DECISION_OVERRIDE": "watch"}
 

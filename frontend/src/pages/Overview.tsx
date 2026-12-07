@@ -10,8 +10,8 @@ import { NO_WHEN, SegmentedFilter, WhenFilter, whenQuery, type When } from '@/co
 import { StatusPill } from '@/components/StatusPill'
 import { Input } from '@/components/ui/input'
 import { useApi } from '@/lib/useApi'
-import { can, useSession, type Me } from '@/lib/session'
-import { dateIN, inr, months, pct } from '@/lib/format'
+import { can, useSession } from '@/lib/session'
+import { dateIN, inr, months } from '@/lib/format'
 import type { AppRow, EnquiryRow, QueueRow } from '@/lib/types'
 
 function greeting(): string {
@@ -37,6 +37,7 @@ const appColumns: ColumnDef<AppRow>[] = [
   { id: 'next', header: 'Next step', cell: ({ row }) => <span className="text-xs whitespace-normal">{NEXT[row.original.status]}</span> },
   { accessorKey: 'updated_at', header: 'Updated', cell: ({ row }) => <span className="text-xs">{dateIN(row.original.updated_at)}</span> },
 ]
+const payingColumns = appColumns.filter((c) => c.id !== 'next')  // the next step named there is the Loan Officer's
 const draftColumns: ColumnDef<EnquiryRow>[] = [
   { accessorKey: 'reference', header: 'Reference', cell: ({ row }) => <span className="font-mono text-xs">{row.original.reference}</span> },
   { id: 'customer', header: 'Customer', cell: ({ row: { original: e } }) => e.applicant.full_name },
@@ -137,9 +138,13 @@ function OfficerView() {
   )
 }
 
-type ManagerKey = 'all' | 'mine' | 'unassigned'
+type ManagerKey = 'all' | 'mine' | 'unassigned' | 'forwarded' | 'disbursement'
+const MANAGER_EMPTY: Record<ManagerKey, string> = {
+  all: 'Nothing waiting on you.', mine: 'Nothing assigned to you.', unassigned: 'Nothing waiting to be picked up.',
+  forwarded: 'Nothing forwarded to the Branch Manager.', disbursement: 'Nothing awaiting disbursement.',
+}
 
-function ManagerView({ me }: { me: Me }) {
+function ManagerView() {
   const navigate = useNavigate()
   const [show, setShow] = useState<ManagerKey>('all')
   const [q, setQ] = useState('')
@@ -148,31 +153,39 @@ function ManagerView({ me }: { me: Me }) {
   const period = useMemo(() => whenQuery(when), [when])
   const mine = useApi<{ applications: QueueRow[] }>(`/review/queue?scope=mine&limit=200${period}`)
   const free = useApi<{ applications: QueueRow[] }>(`/review/queue?scope=unassigned&limit=200${period}`)
-  const health = useApi<{ alerts: string[] }>(can(me, 'system.view') ? '/system/health' : null)
-  const kpi = useApi<{ headline: { historical: { approval_rate: number | null } } }>(can(me, 'analytics.view') ? '/analytics/overview' : null)
+  const paying = useApi<{ applications: AppRow[]; counts: Record<string, number> }>(`/applications?status=SANCTIONED${period}`)
   const both = mine.data && free.data ? [...mine.data.applications, ...free.data.applications.filter((f) => !mine.data!.applications.some((m) => m.id === f.id))] : undefined
-  const source = show === 'mine' ? mine.data?.applications : show === 'unassigned' ? free.data?.applications : both
+  // files an Assistant Manager passed to the Branch Manager have their own box, so they are not counted as unassigned too
+  const forwarded = free.data?.applications.filter((r) => r.referral?.to_role === 'BRANCH_MANAGER')
+  const unassigned = free.data?.applications.filter((r) => r.referral?.to_role !== 'BRANCH_MANAGER')
+  const source = show === 'mine' ? mine.data?.applications : show === 'unassigned' ? unassigned : show === 'forwarded' ? forwarded : both
   const rows = source?.filter((r) => matches(q, r.applicant, r.reference))
   const error = mine.error ?? free.error
   return (
     <>
       <FiguresPanel cols={4}>
         <Figure label="My files" value={fig(mine, (d) => String(d.applications.length))} onClick={() => toggle('mine')} active={show === 'mine'} />
-        <Figure label="Unassigned" value={fig(free, (d) => String(d.applications.length))} tone={free.data?.applications.length ? 'watch' : undefined}
+        <Figure label="Unassigned" value={fig(free, () => String(unassigned!.length))} tone={unassigned?.length ? 'watch' : undefined}
           onClick={() => toggle('unassigned')} active={show === 'unassigned'} />
-        <Figure label="Alerts" value={fig(health, (d) => String(d.alerts.length))} tone={health.data?.alerts.length ? 'problem' : 'good'} onClick={() => navigate('/system')} />
-        <Figure label="Historical approval rate" value={fig(kpi, (d) => pct(d.headline.historical.approval_rate))} onClick={() => navigate('/analytics')} />
+        <Figure label="Forwarded to manager" value={fig(free, () => String(forwarded!.length))} tone={forwarded?.length ? 'watch' : undefined}
+          onClick={() => toggle('forwarded')} active={show === 'forwarded'} />
+        <Figure label="Awaiting disbursement" value={fig(paying, (d) => String(d.counts.SANCTIONED ?? 0))} onClick={() => toggle('disbursement')} active={show === 'disbursement'} />
       </FiguresPanel>
-      {health.data?.alerts.map((a) => <Banner key={a} tone="watch">{a}</Banner>)}
       <NeedsYou show={show} onShow={setShow} q={q} onQ={setQ} when={when} onWhen={setWhen} filters={[
         { key: 'all' as ManagerKey, label: 'All', count: both?.length },
         { key: 'mine', label: 'My files', count: mine.data?.applications.length },
-        { key: 'unassigned', label: 'Unassigned', count: free.data?.applications.length },
+        { key: 'unassigned', label: 'Unassigned', count: unassigned?.length },
+        { key: 'forwarded', label: 'Forwarded to manager', count: forwarded?.length },
+        { key: 'disbursement', label: 'Awaiting disbursement', count: paying.data && (paying.data.counts.SANCTIONED ?? 0) },
       ]}>
-        {error ? <Banner tone="problem">{error.message}</Banner> : (
-          <DataTable serial rows={rows} columns={queueColumns} onRowClick={(r) => navigate(`/applications/${r.id}/decision`)}
-            empty={empty(q, when, show === 'mine' ? 'Nothing assigned to you.' : show === 'unassigned' ? 'Nothing waiting to be picked up.' : 'Nothing waiting on you.')} />
-        )}
+        {show === 'disbursement'
+          ? (paying.error ? <Banner tone="problem">{paying.error.message}</Banner> : (
+            <DataTable serial rows={paying.data?.applications.filter((a) => matches(q, a.full_name, a.reference))} columns={payingColumns}
+              onRowClick={(a) => navigate(`/applications/${a.id}/disbursement`)} empty={empty(q, when, MANAGER_EMPTY[show])} />
+          ))
+          : (error ? <Banner tone="problem">{error.message}</Banner> : (
+            <DataTable serial rows={rows} columns={queueColumns} onRowClick={(r) => navigate(`/applications/${r.id}/decision`)} empty={empty(q, when, MANAGER_EMPTY[show])} />
+          ))}
       </NeedsYou>
     </>
   )
@@ -184,7 +197,7 @@ export function Overview() {
   return (
     <div className="space-y-6">
       <PageHead eyebrow="Today" title={`${greeting()}, ${me.full_name.split(' ')[0]}`} />
-      {can(me, 'decision.make') ? <ManagerView me={me} /> : <OfficerView />}
+      {can(me, 'decision.make') ? <ManagerView /> : <OfficerView />}
     </div>
   )
 }

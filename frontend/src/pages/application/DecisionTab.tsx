@@ -15,6 +15,7 @@ import { statusLabel } from '@/lib/status'
 import { checkTerms, percentToBp } from '@/lib/terms'
 import type { ReviewView } from '@/lib/types'
 import type { TabProps } from '@/pages/ApplicationDetail'
+import { EmailProgress } from '@/pages/application/EmailProgress'
 import { BlockSkeleton } from '@/components/AppShell'
 
 /** The loan as approved, or as approval would grant it: its figures in boxes, then its terms and conditions. */
@@ -137,10 +138,10 @@ export function DecisionTab({ app, reload }: TabProps) {
             )}
             {A.adjust_terms && <AdjustTerms r={r} onDone={done} />}
             {A.refer_to_branch_manager && (
-              <ReasonDialog trigger={<Button variant="outline"><ArrowUpRight /> Refer to Branch Manager</Button>} title="Refer to the Branch Manager"
-                description="The file goes back to the review queue for the Branch Manager only, with your note. The Branch Manager can adjust the terms and decide."
-                label="What should the Branch Manager change or check?" min={10} confirmLabel="Refer"
-                onConfirm={(reason) => post('refer-to-branch-manager', { reason }, 'Referred to the Branch Manager')} />
+              <ReasonDialog trigger={<Button variant="outline"><ArrowUpRight /> Forward to Branch Manager</Button>} title="Forward to the Branch Manager"
+                description="The Branch Manager takes the decision instead of you. Only they can pick this file up."
+                label="Note for the Branch Manager" min={10} initial="Please take the decision on this file." confirmLabel="Forward"
+                onConfirm={(reason) => post('refer-to-branch-manager', { reason }, 'Forwarded to the Branch Manager')} />
             )}
             {A.refer && (
               <ReasonDialog trigger={<Button variant="outline"><Undo2 /> Refer</Button>} title="Refer for reconsideration"
@@ -151,7 +152,7 @@ export function DecisionTab({ app, reload }: TabProps) {
               <ReasonDialog trigger={<Button variant="outline"><XCircle /> Decline</Button>} title="Decline the application"
                 description={r.ai.recommendation === 'RECOMMENDED_FOR_APPROVAL' ? 'The AI recommended approval, so this is recorded as an override of the AI.' : undefined}
                 label="Reason for declining" min={10} confirmLabel="Decline" destructive
-                onConfirm={(reason) => post('decision', { outcome: 'DECLINED', reason }, 'Declined')} />
+                onConfirm={(reason) => post('decision', { outcome: 'DECLINED', reason }, 'Declined; the customer is being told by email')} />
             )}
             {A.approve && above && lower && !ineligible && (
               <ConfirmDialog trigger={<Button variant="outline"><CheckCircle2 /> Approve {inr(lower.amount)} instead</Button>} title="Approve the recommended loan"
@@ -172,15 +173,18 @@ export function DecisionTab({ app, reload }: TabProps) {
         </div>
         {r.application.referral && (
           <Banner tone="watch">
-            Referred to the {ROLE_LABEL[r.application.referral.to_role as Role] ?? r.application.referral.to_role} by {r.application.referral.by}
+            Forwarded to the {ROLE_LABEL[r.application.referral.to_role as Role] ?? r.application.referral.to_role} by {r.application.referral.by}
             {r.application.referral.at && ` ${dateTimeIN(r.application.referral.at)}`}: “{r.application.referral.note}”
           </Banner>
         )}
         {A.four_eyes && ['FORWARDED', 'UNDER_REVIEW', 'RECONSIDERATION'].includes(r.application.status) && (
           <Banner tone="brand" hint="Four-eyes rule: two people check every loan. One prepares it, another approves it.">Sent for review. To be verified by {r.application.referral?.to_role === 'BRANCH_MANAGER' ? 'the Branch Manager' : 'an Assistant Manager or Branch Manager'}.</Banner>
         )}
+        {A.branch_manager_busy && <Banner>The Branch Manager worked on this file, so it cannot be forwarded to them. You decide it.</Banner>}
         {A.approve && !cur && <Banner tone="watch">No eligible amount, so no terms to approve.</Banner>}
       </section>
+
+      {['DECLINED', 'APPROVED', 'SANCTIONED', 'DISBURSED'].includes(app.status) && <EmailProgress app={app} reload={reload} />}
 
       <KeyFacts r={r} />
 

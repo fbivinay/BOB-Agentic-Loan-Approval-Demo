@@ -82,7 +82,7 @@ def test_approval_issues_the_pack_sanctions_and_emails_it_once_with_the_four_pdf
     assert status(sw, aid) == "SANCTIONED"
     p = api.get(f"/applications/{aid}/sanction-pack").json()
     assert p["state"] == "ISSUED" and [d["kind"] for d in p["documents"]] == ["EMI_SCHEDULE", "KFS", "SANCTION_LETTER", "TERMS_AND_CONDITIONS"]
-    e = p["approval_email"]
+    e = p["decision_email"]
     assert e["status"] == "SENT" and e["to_address"] == "delivered@resend.dev" and e["attachments"] == 4
     assert [x["event"] for x in e["events"]] == ["QUEUED", "SENT"]
 
@@ -189,6 +189,10 @@ def test_guards_no_pack_or_email_without_approval_and_never_to_a_synthetic_addre
     assert r.status_code == 201
     run_all(sw)
     assert api.get(f"/applications/{aid}/sanction-pack").json()["state"] == "NOT_APPLICABLE" and sw["gen"].objects == {}
+    (mail, _), = sw["resend"].sent  # the customer is told, without the reviewer's internal note
+    assert "has not been approved" in mail["text"] and "withdrew" not in mail["text"] + mail["html"] and mail["attachments"] == []
+    e = api.get(f"/applications/{aid}/sanction-pack").json()["decision_email"]
+    assert (e["kind"], e["status"]) == ("DECLINE", "SENT")
     adm = sw["admin"]
     with pytest.raises(Exception, match="APPROVED decision"):
         adm.execute("INSERT INTO email_outbox (application_id, kind, to_address, subject, idempotency_key) VALUES (%s, 'APPROVAL', 'delivered@resend.dev', 's', %s)",

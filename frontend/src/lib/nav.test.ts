@@ -12,7 +12,7 @@ const BM = [...AM, 'application.takeover', 'application.refer', 'terms.adjust', 
 test('navFor per role', () => {
   assert.deepEqual(navFor(LO).map((n) => n.label), ['Overview', 'Enquiries', 'Applications', 'KYC records', 'Disbursements'])
   const mgr = ['Overview', 'Enquiries', 'Applications', 'KYC records', 'Review queue', 'Disbursements', 'Analytics', 'System status']
-  assert.deepEqual(navFor(AM).map((n) => n.label), mgr)
+  assert.deepEqual(navFor(AM).map((n) => n.label), mgr.filter((l) => l !== 'Review queue'))
   assert.deepEqual(navFor(BM).map((n) => n.label), mgr)
 })
 

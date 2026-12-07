@@ -912,3 +912,28 @@ html[data-no-cover] .splash { display: none; }
 .trail-arrow { animation: trail-arrow 1.5s ease-in-out infinite; }
 @keyframes trail-arrow { 0%, 100% { transform: translateY(-3px); opacity: 0.35; } 50% { transform: translateY(3px); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .trail-arrow { animation: none; } }
+
+/* The decision email on its way (EmailProgress.tsx): lines fill and the current step breathes. Transform and opacity only: no lag. */
+.mail-step { position: relative; display: flex; flex: 1; flex-direction: column; align-items: center; gap: 0.5rem; color: var(--ink-2); }
+.mail-step__dot {
+  position: relative; z-index: 1; display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--line); transition: background-color 400ms var(--ease), border-color 400ms var(--ease), color 400ms var(--ease);
+}
+.mail-step__line { position: absolute; top: 1.125rem; right: 50%; width: 100%; height: 2px; margin-top: -1px; overflow: hidden; background: var(--line); }
+.mail-step__line::after { content: ""; position: absolute; inset: 0; background: var(--good); transform: scaleX(0); transform-origin: left; transition: transform 600ms var(--ease-out); }
+.mail-step[data-state="done"] .mail-step__line::after { transform: none; }
+.mail-step[data-state="done"] .mail-step__dot { background: var(--good); border-color: var(--good); color: #fff; }
+.mail-step[data-state="failed"] .mail-step__dot { background: var(--problem); border-color: var(--problem); color: #fff; }
+.mail-step[data-state="active"] { color: var(--ink); }
+.mail-step[data-state="active"] .mail-step__dot { background: var(--brand); border-color: var(--brand); color: #fff; }
+.mail-step[data-state="active"] .mail-step__dot::before {
+  content: ""; position: absolute; inset: -1px; z-index: -1; border-radius: inherit; background: var(--brand); animation: mail-ripple 1.6s var(--ease-out) infinite;
+}
+.mail-step[data-state="active"] .mail-step__dot svg { animation: mail-float 1.6s ease-in-out infinite; }
+.mail-step[data-state="active"] .mail-step__line::before {
+  content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 20%, var(--brand), transparent 80%); animation: mail-flow 1.4s ease-in-out infinite;
+}
+@keyframes mail-ripple { from { transform: scale(1); opacity: 0.45; } to { transform: scale(1.8); opacity: 0; } }
+@keyframes mail-float { 0%, 100% { transform: translateY(1px); } 50% { transform: translateY(-2px); } }
+@keyframes mail-flow { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) { .mail-step *, .mail-step *::before { animation: none !important; } }

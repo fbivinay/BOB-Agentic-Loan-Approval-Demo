@@ -28,7 +28,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app import jobs, sanction
+from app import jobs, outbox, sanction
 from app.auth import Staff, require_permission
 from app.db import get_conn, staff_tx
 from app.policy import finance, ruleset
@@ -121,6 +121,7 @@ def actions_for(a: dict, staff: Staff, own: bool, free_bm: bool = True) -> dict:
             "approve": "decision.make" in p and under and mine and not own, "decline": "decision.make" in p and under and mine and not own,
             "refer": "application.refer" in p and under and mine and not own,
             "refer_to_branch_manager": "application.escalate" in p and under and mine and free_bm,
+            "branch_manager_busy": "application.escalate" in p and under and mine and not free_bm,  # worked on the file, so cannot be sent it
             "four_eyes": own}
 
 
@@ -255,7 +256,9 @@ def decide(app_id: UUID, body: Decision, background: BackgroundTasks, staff: Sta
                          (app_id, terms["amount"], terms["rate_bp"], terms["tenure_months"], a["policy_rule_set_id"], d["id"], terms["term_change_id"], staff.user_id))
             # the sanction pack follows the human approval, in the same transaction, so an approval is never left without one
             jobs.enqueue(conn, "sanction_pack", {"application_id": str(app_id)}, app_id, f"sanction:{app_id}:{d['id']}")
-    if terms and deps.kick:
+        elif body.outcome == "DECLINED":  # likewise the email telling the customer
+            outbox.queue(conn, app_id, "DECLINE", f"Your personal loan application - {a['reference']}", [], deps.email_redirect_to)
+    if body.outcome != "REFERRED" and deps.kick:
         background.add_task(jobs.drain, deps, 5)
     after = load(conn, app_id)
     return {"decision_id": str(d["id"]), "outcome": d["outcome"], "is_override": d["is_override"], "ai_recommendation": d["ai_recommendation_snapshot"]["recommendation"],

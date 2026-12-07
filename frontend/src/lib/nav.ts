@@ -9,7 +9,8 @@ export const NAV: NavItem[] = [
   { to: '/enquiries', label: 'Enquiries', icon: ClipboardList, any: ['enquiry.manage', 'enquiry.view'] },
   { to: '/applications', label: 'Applications', icon: FileStack, any: ['application.view'] },
   { to: '/kyc', label: 'KYC records', icon: IdCard, any: ['application.view'] },
-  { to: '/review', label: 'Review queue', icon: Gavel, any: ['decision.make'] },
+  // Branch Manager only: an Assistant Manager picks up and opens their files from the Overview
+  { to: '/review', label: 'Review queue', icon: Gavel, any: ['application.takeover'] },
   { to: '/disbursements', label: 'Disbursements', icon: Landmark, any: ['disbursement.view'] },
   { to: '/analytics', label: 'Analytics', icon: BarChart3, any: ['analytics.view'] },
   { to: '/system', label: 'System status', icon: Activity, any: ['system.view'] },

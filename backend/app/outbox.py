@@ -1,4 +1,4 @@
-"""Email outbox through Resend (free plan): the approval email with the sanction pack, and later the disbursement confirmation.
+"""Email outbox through Resend (free plan): the approval email with the sanction pack or the decline email, and later the disbursement confirmation.
 
   * Outbox first: the email row is written in the same transaction as the business change, then a job sends it. Email failure never
     blocks or undoes the sanction; its status is shown on the application.
@@ -127,6 +127,17 @@ def approval_email(name: str, reference: str, amount, rate_bp: int, tenure_month
     return render_email(name, "Your personal loan application {ref} has been sanctioned.", reference, lines, closing, demo)
 
 
+def decline_email(name: str, reference: str, amount, tenure_months: int, intended: str | None) -> tuple[str, str]:
+    """The reviewer's written reason is an internal note and is not sent: the branch explains the reasons."""
+    from app.sanction import inr
+
+    demo = ("This is a demonstration email from Baroda Lending Desk (Demo), using synthetic data and demo parameters. It is not from Bank of Baroda. "
+            f"Demo routing: it was addressed to {intended or 'the applicant'} and redirected to a test inbox.")
+    closing = "Please contact your branch to know the main reasons for this decision. You are welcome to apply again if your circumstances change."
+    return render_email(name, "We are sorry to tell you that your personal loan application {ref} has not been approved.", reference,
+                        [("Loan requested", inr(amount)), ("Tenure", f"{tenure_months} months")], closing, demo)
+
+
 def disbursement_email(name: str, reference: str, x: dict, d: dict, released, intended: str | None) -> tuple[str, str]:
     """x: the released disbursement (loan account, reference, net amount, first EMI date); d: sanction.pack_data for the release date."""
     from datetime import timedelta
@@ -181,7 +192,13 @@ def disbursement_content(conn, email_id) -> tuple[str, str, list[tuple[str, str]
     return html, text, [(f"{FILE_NAMES[d['kind']]}-{e['reference']}.pdf", d["storage_path"]) for d in docs]
 
 
-CONTENT = {"APPROVAL": approval_content, "DISBURSEMENT_CONFIRMATION": disbursement_content}
+def decline_content(conn, email_id) -> tuple[str, str, list[tuple[str, str]]]:
+    e = conn.execute("SELECT ap.reference, ap.requested_amount, ap.requested_tenure_months, a.full_name, a.email FROM email_outbox o "
+                     "JOIN applications ap ON ap.id = o.application_id JOIN applicants a ON a.id = ap.applicant_id WHERE o.id = %s", (email_id,)).fetchone()
+    return *decline_email(e["full_name"], e["reference"], e["requested_amount"], e["requested_tenure_months"], e["email"]), []
+
+
+CONTENT = {"APPROVAL": approval_content, "DECLINE": decline_content, "DISBURSEMENT_CONFIRMATION": disbursement_content}
 
 
 # ---------------------------------------------------------------- send (job handler)

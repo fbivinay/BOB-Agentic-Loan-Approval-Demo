@@ -88,10 +88,10 @@ function Detail() {
           <Figure label="AI recommendation" value={app.risk?.word ?? '—'} tone={app.risk ? RISK_TONE[app.risk.word] : undefined} />
         </div>
       </FiguresPanel>
-      <nav className="flex gap-1 border-b border-line" aria-label="Application sections">
+      <nav className="flex border-b border-line" aria-label="Application sections">
         {tabs.map((t) => (
           <NavLink key={t.key} to={`/applications/${id}/${t.key}`}
-            className={cn('-mb-px border-b-2 px-3 py-2 text-sm transition-colors',
+            className={cn('-mb-px whitespace-nowrap border-b-2 px-2 py-2 text-sm transition-colors',
               t.key === current.key ? 'border-brand font-medium text-brand' : 'border-transparent text-ink-2 hover:text-ink')}>
             {t.label}
           </NavLink>

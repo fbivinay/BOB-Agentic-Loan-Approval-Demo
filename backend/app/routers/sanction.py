@@ -1,6 +1,6 @@
 """Sanction pack and email status.
 
-  GET  /applications/{id}/sanction-pack                  the three documents, the sanction status and the approval email's status
+  GET  /applications/{id}/sanction-pack                  the three documents, the sanction status and the decision (approval or decline) email's status
   GET  /applications/{id}/sanction-pack/{kind}/url       a 60-second signed URL (audited as SANCTION_DOCUMENT_VIEWED)
   GET  /applications/{id}/emails?refresh=true             outbox rows and their events; refresh polls Resend for delivery (local dev)
   POST /applications/{id}/emails/{email_id}/resend        Loan Officer, after a bounce or permanent failure: optionally correct the
@@ -54,14 +54,14 @@ def sanction_pack(app_id: UUID, staff: Staff = Depends(require_permission("appli
                         "JOIN application_terms t ON t.id = g.terms_id WHERE g.application_id = %s ORDER BY g.kind", (app_id,)).fetchall()
     job = conn.execute("SELECT status, attempts, last_error FROM jobs WHERE application_id = %s AND kind = 'sanction_pack' ORDER BY created_at DESC LIMIT 1",
                        (app_id,)).fetchone()
-    email = conn.execute("SELECT * FROM email_outbox WHERE application_id = %s AND kind = 'APPROVAL'", (app_id,)).fetchone()
+    email = conn.execute("SELECT * FROM email_outbox WHERE application_id = %s AND kind IN ('APPROVAL', 'DECLINE')", (app_id,)).fetchone()
     return {"status": a["status"], "version": a["version"],
             "state": "ISSUED" if {"SANCTION_LETTER", "KFS", "EMI_SCHEDULE"} <= {d["kind"] for d in docs} else "PENDING" if job and job["status"] in ("QUEUED", "RUNNING") else "FAILED" if job and job["status"] == "FAILED"
             else "NOT_APPLICABLE",
             "job": dict(job) if job else None,
             "documents": [{"id": str(d["id"]), "kind": d["kind"], "sha256": d["sha256"], "created_at": d["created_at"].isoformat(),
                            "terms": {"amount": str(d["amount"]), "rate_bp": d["rate_bp"], "tenure_months": d["tenure_months"]}} for d in docs],
-            "approval_email": _email_view(conn, email) if email else None,
+            "decision_email": _email_view(conn, email) if email else None,
             "label": "Not issued by Bank of Baroda and not a loan offer."}
 
 

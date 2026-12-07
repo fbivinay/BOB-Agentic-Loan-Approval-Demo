@@ -56,7 +56,7 @@ export function SanctionTab({ app, reload }: TabProps) {
   const { me } = useSession()
   const run = useAction()
   const { data: p, error, reload: again } = useApi<SanctionPack>(`/applications/${app.id}/sanction-pack?v=${app.version}`,
-    { pollMs: 4000, until: (x) => x.state !== 'PENDING' && !emailMoving(x.approval_email) })
+    { pollMs: 4000, until: (x) => x.state !== 'PENDING' && !emailMoving(x.decision_email) })
   if (error) return <Banner tone="problem">{error.message}</Banner>
   if (!p) return <BlockSkeleton />
   const done = () => { again(); reload() }
@@ -91,7 +91,7 @@ export function SanctionTab({ app, reload }: TabProps) {
           ))}
         </div>
       )}
-      {p.approval_email && <EmailCard appId={app.id} e={p.approval_email} onDone={done} />}
+      {p.decision_email && <EmailCard appId={app.id} e={p.decision_email} onDone={done} />}
     </div>
   )
 }

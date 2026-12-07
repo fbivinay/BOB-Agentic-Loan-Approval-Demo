@@ -204,7 +204,7 @@ export type ReviewView = {
   decisions: { id: string; outcome: string; by: string | null; role: string; reason: string | null; ai_recommendation: string | null; is_override: boolean; at: string }[]
   history: { event: string; actor_type: string; by: string | null; role: string | null; from: string | null; to: string | null; reason: string | null; at: string }[]
   actions: { forward: boolean; claim: boolean; take_over: boolean; adjust_terms: boolean; approve: boolean; decline: boolean; refer: boolean
-    refer_to_branch_manager: boolean; four_eyes: boolean }
+    refer_to_branch_manager: boolean; branch_manager_busy: boolean; four_eyes: boolean }
 }
 
 export type QueueRow = {
@@ -222,7 +222,7 @@ export type SanctionPack = {
   status: AppStatus; version: number; state: 'ISSUED' | 'PENDING' | 'FAILED' | 'NOT_APPLICABLE'
   job: { status: string; attempts: number; last_error: string | null } | null
   documents: { id: string; kind: 'SANCTION_LETTER' | 'KFS' | 'EMI_SCHEDULE' | 'TERMS_AND_CONDITIONS'; sha256: string; created_at: string; terms: { amount: string; rate_bp: number; tenure_months: number } }[]
-  approval_email: EmailView | null
+  decision_email: EmailView | null // the approval or the decline email
   label: string
 }
 
