@@ -94,7 +94,7 @@ def refuse_full_aadhaar(conn, deps, doc_type: str, data: bytes, mime: str) -> No
     from app.jobs import Retry
 
     texts, pictures = docproc.pdf_contents(data) if mime == "application/pdf" else ([], True)
-    if docproc.full_aadhaar_in(texts, doc_type in docproc.ID_DOCUMENTS):
+    if docproc.full_aadhaar_in(texts, identity=True):  # every KYC document, an address proof included
         raise FullAadhaar()
     if not pictures and docproc.embedded_text(data):
         return
@@ -135,6 +135,9 @@ def fields_of(conn, deps, doc_type: str, data: bytes, mime: str) -> tuple[dict, 
         else:
             extraction = docproc.scrub(_gemini(conn, deps, lambda g: g.extract(doc_type, redacted)), doc_type)
             _remember(deps, sha, docproc.PROMPT_VERSION, extraction.model_dump_json())
+        extraction = docproc.scrub(extraction, doc_type)  # one cached earlier too
+        if identity and any(docproc.AADHAAR_REMOVED in f"{f.value} {f.snippet}" for f in extraction.fields):
+            raise FullAadhaar()
         rows = docproc.check_and_shape(doc_type, extraction, pages, mapping)
         return {r["field"]: r["value"] for r in rows}, "Read by AI from the PDF's text"
     except Retry as e:

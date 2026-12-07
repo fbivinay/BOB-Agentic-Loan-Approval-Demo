@@ -270,6 +270,8 @@ def test_a_photo_showing_a_full_aadhaar_is_never_kept_nor_what_was_read_from_it(
     assert put("read-id", doc_type="AADHAAR_MASKED").status_code == 409
     for kind in ("AADHAAR_MASKED", "ADDRESS_PROOF", "VOTER_ID"):  # the server decides, whatever the file is called
         assert put("documents", doc_type=kind, file_name="a.png").status_code == 409, kind
+    plain = make_pdf(["GOVERNMENT OF INDIA (synthetic sample)", "Name: RAHUL MENON", "234567890124", "21/08/1994"])  # a text PDF called an address proof
+    assert lo.put(f"/kyc/{p['id']}/documents", params={"doc_type": "ADDRESS_PROOF", "file_name": "a.pdf"}, content=plain).status_code == 409
     assert not kw["kyc_storage"].objects and "234567890124" not in stored()
 
     def down(*_):

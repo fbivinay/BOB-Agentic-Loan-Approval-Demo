@@ -106,7 +106,7 @@ def test_a_full_aadhaar_is_found_on_an_id_with_any_spacing_and_other_numbers_are
     from app import docproc
 
     assert docproc.verhoeff_ok("2363") and not docproc.verhoeff_ok("2364")  # the published Verhoeff example
-    for shown in ("234567890124", "2345  6789\n0124", "2345-6789-0124"):
+    for shown in ("234567890124", "2345  6789\n0124", "2345-6789-0124", "234567890124\n05/10/1986", "2001\n234567890124"):
         assert docproc.full_aadhaar_in([shown], identity=True) and "0124" not in docproc.blank_aadhaar(shown, True)
     for other in ("XXXX XXXX 0124", "VID 9123 4567 8901 2345", "+91 98765 43210", "A/c 50100234567890"):
         assert not docproc.full_aadhaar_in([other], identity=True)

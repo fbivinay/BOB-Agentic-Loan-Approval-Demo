@@ -104,7 +104,7 @@ AADHAAR_IN_TEXT = re.compile(r"(?<![\dX])(?<![\dX][ -])[2-9]\d{3}[ -]\d{4}[ -]\d
 
 
 # on an identity document: the same number with any spacing or none; only one whose check digit is right counts
-AADHAAR_ANY_SPACING = re.compile(r"(?<![\dX])(?<![\dX][ -])[2-9](?:[\s.-]{0,3}\d){11}(?![\s.-]{0,3}\d)")
+AADHAAR_ANY_SPACING = re.compile(r"(?<![\dX])(?<![\dX][ -])[2-9](?:[\s.-]{0,3}\d){11}(?![ .-]{0,3}\d)")  # digits on the next line are another value
 AADHAAR_REMOVED = "[AADHAAR-REMOVED]"
 ID_DOCUMENTS = ("PAN_CARD", "AADHAAR_MASKED", "PASSPORT", "VOTER_ID", "DRIVING_LICENCE")
 
