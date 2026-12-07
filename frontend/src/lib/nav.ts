@@ -1,4 +1,4 @@
-import { BarChart3, ClipboardList, FileStack, Gavel, IdCard, LayoutDashboard, Activity, Landmark, type LucideIcon } from 'lucide-react'
+import { BarChart3, ClipboardList, FileStack, Gavel, IdCard, LayoutDashboard, Landmark, type LucideIcon } from 'lucide-react'
 
 export type NavItem = { to: string; label: string; icon: LucideIcon; any: string[] }
 
@@ -13,7 +13,6 @@ export const NAV: NavItem[] = [
   { to: '/review', label: 'Review queue', icon: Gavel, any: ['application.takeover'] },
   { to: '/disbursements', label: 'Disbursements', icon: Landmark, any: ['disbursement.view'] },
   { to: '/analytics', label: 'Analytics', icon: BarChart3, any: ['analytics.view'] },
-  { to: '/system', label: 'System status', icon: Activity, any: ['system.view'] },
 ]
 
 export const navFor = (perms: string[]) => NAV.filter((n) => n.any.length === 0 || n.any.some((p) => perms.includes(p)))

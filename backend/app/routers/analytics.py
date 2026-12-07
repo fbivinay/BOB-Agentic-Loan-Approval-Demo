@@ -1,21 +1,20 @@
-"""Analytics for Assistant and Branch Managers (analytics.view): KPIs from the BigQuery gold views, read as the app identity.
-History is the generator's synthetic record; live is what people did in this demo. All data is synthetic."""
+"""Analytics for the Branch Manager (analytics.view): personal-loan KPIs read live from the app's own tables, so every action in the
+workflow shows at once. Filters: period (since inclusive, until exclusive), customer type and employment. All data is synthetic."""
 
-from fastapi import APIRouter, Depends, HTTPException
+from datetime import datetime
+from typing import Literal
+
+from fastapi import APIRouter, Depends
 
 from app import analytics
 from app.auth import Staff, require_permission
+from app.db import get_conn
+from app.routers.enquiries import EMPLOYMENT
 
 router = APIRouter(tags=["analytics"])
 
 
-def get_kpis():
-    return analytics.overview
-
-
 @router.get("/analytics/overview")
-def overview(staff: Staff = Depends(require_permission("analytics.view")), kpis=Depends(get_kpis)):
-    try:
-        return kpis()
-    except Exception as e:  # noqa: BLE001  the lakehouse is unreachable: say so plainly, without internal detail
-        raise HTTPException(503, f"Analytics are unavailable right now ({type(e).__name__}); try again shortly") from None
+def overview(since: datetime | None = None, until: datetime | None = None, relationship: Literal["ETB", "NTB"] | None = None,
+             employment: EMPLOYMENT | None = None, staff: Staff = Depends(require_permission("analytics.view")), conn=Depends(get_conn)):
+    return analytics.overview(conn, since, until, relationship, employment)

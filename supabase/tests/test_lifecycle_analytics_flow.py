@@ -7,8 +7,6 @@ import json
 import pytest
 
 from app import analytics, jobs
-from app.main import app
-from app.routers.analytics import get_kpis
 from test_applications_api import PNG, new_app, upload  # noqa: F401
 from test_assessment_flow import aw, verified_etb  # noqa: F401  (fixtures)
 from test_disbursement_flow import ALL, sanctioned
@@ -130,16 +128,31 @@ def test_events_are_a_record_content_fixed_never_deleted(api, an):  # noqa: F811
         an["admin"].execute("DELETE FROM analytics_outbox WHERE application_id = %s", (aid,))
 
 
-def test_kpis_are_for_managers_and_an_outage_is_reported_plainly(api, an):  # noqa: F811
-    app.dependency_overrides[get_kpis] = lambda: (lambda: {"headline": {"historical": {"decisions": 1902}}, "labels": {"data": "All data is synthetic."}})
-    assert api.as_(LO).get("/analytics/overview").status_code == 403
-    for role in (AM, BM):
-        r = api.as_(role).get("/analytics/overview")
-        assert r.status_code == 200 and r.json()["headline"]["historical"]["decisions"] == 1902
+def test_kpis_are_for_the_branch_manager_live_and_filtered(api, an):  # noqa: F811
+    for role in (LO, AM):
+        assert api.as_(role).get("/analytics/overview").status_code == 403
+    get = lambda q="": api.as_(BM).get(f"/analytics/overview{q}").json()  # noqa: E731  (as_ switches the shared client)
+    before, before_ntb = get(), get("?relationship=NTB")
+    disbursed(api, an)  # an existing customer's application, from intake to release
+    after, after_ntb = get(), get("?relationship=NTB")
+    # no batch, no cache: the very next read counts it
+    assert after["headline"]["applications"] == before["headline"]["applications"] + 1
+    assert after["headline"]["approved"] == before["headline"]["approved"] + 1
+    assert after["loan_book"]["loans"] == before["loan_book"]["loans"] + 1
+    assert after_ntb["headline"] == before_ntb["headline"] and after_ntb["loan_book"]["loans"] == before_ntb["loan_book"]["loans"]
+    future = get("?since=2099-01-01T00:00:00Z")
+    assert future["headline"]["applications"] == 0 and future["loan_book"]["loans"] == 0
+    assert api.as_(BM).get("/analytics/overview?relationship=XYZ").status_code == 422
 
-    def down():
-        raise ConnectionError("bq.internal:443 refused, token abc123")
 
-    app.dependency_overrides[get_kpis] = lambda: down
-    r = api.as_(AM).get("/analytics/overview")
-    assert r.status_code == 503 and "abc123" not in r.text and "ConnectionError" in r.json()["detail"]
+def test_summarise_counts_referrals_apart_and_bands_by_approved_amount():
+    apps = [{"status": "DISBURSED", "requested_amount": 300000, "bank_relationship": "ETB", "employment_type": "SALARIED_PRIVATE", "month": "2026-11"}]
+    d = dict(decided_by_role="ASSISTANT_MANAGER", ai="RECOMMENDED_FOR_APPROVAL", month="2026-11", tat_days=2, bank_relationship="ETB",
+             employment_type="SALARIED_PRIVATE", approved_amount=None)
+    decs = [d | {"outcome": "REFERRED", "is_override": False}, d | {"outcome": "APPROVED", "is_override": False, "approved_amount": 250000},
+            d | {"outcome": "DECLINED", "is_override": True}]
+    out = analytics.summarise(apps, decs, [{"net_amount": 245000, "amount": 250000, "rate_bp": 1200, "tenure_months": 36}])
+    h = out["headline"]
+    assert (h["approved"], h["declined"], h["referred"], h["approval_rate"], h["override_rate"]) == (1, 1, 1, 0.5, 0.5)
+    assert out["loan_book"]["weighted_rate"] == 12 and [b["loans"] for b in out["loan_book"]["bands"]] == [0, 1, 0, 0]
+    assert out["monthly"] == [{"month": "2026-11", "received": 1, "approved": 1, "declined": 1, "approval_rate": 0.5}]

@@ -23,7 +23,7 @@ SHARED_INTAKE = {"enquiry.manage", "application.intake", "document.verify", "app
 MATRIX = {
     LO: {"enquiry.manage", "application.intake", "document.verify", "application.forward", "assessment.view", "audit.view", "disbursement.track", "disbursement.release",
          "disbursement.view", "policy.view"},
-    AM: {"enquiry.view", "assessment.view", "audit.view", "decision.make", "disbursement.release", "disbursement.view", "analytics.view", "system.view", "policy.view",
+    AM: {"enquiry.view", "assessment.view", "audit.view", "decision.make", "disbursement.release", "disbursement.view", "system.view", "policy.view",
          *SHARED_INTAKE, "application.escalate", "disbursement.track"},
     BM: {"enquiry.view", "assessment.view", "audit.view", "decision.make", "application.takeover", "application.refer", "terms.adjust", "policy.activate", "disbursement.release",
          "disbursement.view", "analytics.view", "system.view", "policy.view", *SHARED_INTAKE, "disbursement.track"},

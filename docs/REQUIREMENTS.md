@@ -80,7 +80,7 @@ Product: the standard Baroda Personal Loan, demo only. Every figure is a `DEMO_A
 | `disbursement.view` | ✔ | ✔ | ✔ | FIXED |
 | `policy.view` | ✔ | ✔ | ✔ | FIXED |
 | `policy.activate` (kept for the API; the app no longer uses it: rule changes apply automatically, see RESPONSIBLE_AI.md) | | | ✔ | CONFIGURABLE |
-| `analytics.view` | | ✔ | ✔ | FIXED |
+| `analytics.view` | | | ✔ | FIXED |
 | `system.view` (health, analytics sync and retry) | | ✔ | ✔ | FIXED |
 | `audit.view` | ✔ | ✔ | ✔ | FIXED |
 

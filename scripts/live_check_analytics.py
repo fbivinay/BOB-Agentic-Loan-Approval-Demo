@@ -38,17 +38,16 @@ def main() -> int:
 
     api = TestClient(app)
     am = {"Authorization": "Bearer " + token("assistant.manager@demo.example.com")}
+    bm = {"Authorization": "Bearer " + token("branch.manager@demo.example.com")}
     lo = {"Authorization": "Bearer " + token("loan.officer@demo.example.com")}
-    r = api.get("/analytics/overview", headers=am)
-    check("the Assistant Manager reads the KPIs", r.status_code == 200, r.text[:200])
+    r = api.get("/analytics/overview", headers=bm)
+    check("the Branch Manager reads the KPIs", r.status_code == 200, r.text[:200])
     if r.status_code == 200:
         o = r.json()
         h = o["headline"]
-        print(f"      historical: {h['historical']['decisions']} decisions, approval {h['historical']['approval_rate']:.1%}, avg TAT {h['historical']['avg_tat_days']:.1f} days")
-        print(f"      portfolio: {h['portfolio']['loans']} loans, outstanding Rs {h['portfolio']['outstanding']:,.0f}; DPD: {[(d['bucket'], d['loans']) for d in o['dpd']]}")
-        print(f"      live funnel: {[(f['status'], f['applications']) for f in o['funnel'] if f['applications']]}; live decisions: {h['live']['decisions']}")
-        check("the live funnel counts the demo's applications", any(f["applications"] for f in o["funnel"]))
-        check("history and live are labelled synthetic", "synthetic" in o["labels"]["historical"].lower() and o["labels"]["data"] == "All data is synthetic.")
+        print(f"      {h['applications']} applications, {h['approved']} approved, {h['declined']} declined; loan book {o['loan_book']['loans']} loans")
+        check("the pipeline counts the demo's applications", sum(p["applications"] for p in o["pipeline"]) == h["applications"] > 0)
+    check("the Assistant Manager cannot read analytics", api.get("/analytics/overview", headers=am).status_code == 403)
     check("the Loan Officer cannot read analytics", api.get("/analytics/overview", headers=lo).status_code == 403)
     s = api.get("/system/analytics", headers=am).json()
     check("the sync status shows no failed events", not s["failed"], str(s["counts"]))

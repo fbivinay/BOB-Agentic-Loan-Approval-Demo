@@ -7,14 +7,12 @@ Sync (plan section 12):
   * a failed batch backs off (1 min, 5 min, 30 min, 2 h, 6 h); after 6 attempts the rows are FAILED, shown in the system view with a retry.
   The gold views also de-duplicate on event_id, so even a load that succeeded but was not marked SENT is never counted twice.
 
-KPIs (read-only, Assistant and Branch Manager): decisions by month, channel and role; approval rate and turnaround; AI recommendation against
-the human decision (overrides); the live funnel; simulated disbursements; and the existing loan book by product with days-past-due buckets.
-History is the generator's synthetic record (2024-2026); live is what people did in this demo. Both are labelled. All data is synthetic.
+KPIs (read-only, Branch Manager): read live from the app's own tables, not from BigQuery, so they never lag the workflow. Personal loans only:
+applications received, decisions and approval rate, turnaround, AI recommendation against the human decision, where applications are now,
+borrower segments, decision makers, and the loan book disbursed through the app. Filtered by period, customer type and employment.
 """
 
 import json
-import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from app.db import staff_tx
@@ -90,61 +88,108 @@ def retry_failed(conn, staff, event_ids: list | None) -> int:
     return n
 
 
-# ---------------------------------------------------------------- KPIs (gold views, as the app identity)
-QUERIES = {
-    "monthly": "SELECT * FROM `{P}.lh_gold.kpi_decisions_monthly` ORDER BY month, source",
-    "by_channel": "SELECT source, channel, SUM(decisions) AS decisions, SUM(approved) AS approved, SAFE_DIVIDE(SUM(approved), SUM(decisions)) AS approval_rate, "
-                  "SAFE_DIVIDE(SUM(tat_days_total), SUM(decisions)) AS avg_tat_days FROM `{P}.lh_gold.kpi_decisions_monthly` GROUP BY source, channel ORDER BY source, channel",
-    "by_role": "SELECT source, role, SUM(decisions) AS decisions, SUM(approved) AS approved, SAFE_DIVIDE(SUM(approved), SUM(decisions)) AS approval_rate "
-               "FROM `{P}.lh_gold.kpi_decisions_monthly` GROUP BY source, role ORDER BY source, role",
-    "ai_vs_human": "SELECT * FROM `{P}.lh_gold.kpi_ai_vs_human` ORDER BY ai_recommendation, outcome",
-    "funnel": "SELECT * FROM `{P}.lh_gold.kpi_funnel_live` ORDER BY step",
-    "disbursements": "SELECT * FROM `{P}.lh_gold.kpi_disbursements_live` ORDER BY month",
-    "portfolio": "SELECT * FROM `{P}.lh_gold.kpi_portfolio` ORDER BY product_type, status",
-    "dpd": "SELECT * FROM `{P}.lh_gold.kpi_portfolio_dpd` ORDER BY bucket_order",
-}
-_cache: dict = {}
-CACHE_SECONDS = 300  # dashboards re-read at most every five minutes: a handful of tiny queries, far inside the free monthly allowance
+# ---------------------------------------------------------------- KPIs (the app's own database, read live)
+# The dashboard reads the same tables the workflow writes, so every enquiry, decision and release shows the moment it happens,
+# and the figures always agree with the Applications and Disbursements pages. Personal loans only: the one product this app lends.
+
+STATUSES = ("INTAKE", "DOCS_PENDING", "DISCREPANCY", "DOCS_VERIFIED", "AI_ASSESSED", "FORWARDED", "UNDER_REVIEW", "RECONSIDERATION",
+            "APPROVED", "SANCTIONED", "DISBURSED", "DECLINED")
+BANDS = ((200_000, "Up to ₹2 L"), (500_000, "₹2 L to ₹5 L"), (1_000_000, "₹5 L to ₹10 L"), (None, "Above ₹10 L"))
+IST = "AT TIME ZONE 'Asia/Kolkata'"
+LATEST_APPROVED = ("LEFT JOIN LATERAL (SELECT amount, rate_bp, tenure_months FROM application_terms t WHERE t.application_id = ap.id AND t.kind = 'APPROVED' "
+                   "ORDER BY t.seq DESC LIMIT 1) t ON true")
 
 
-def _plain(v):
-    from decimal import Decimal
-
-    if isinstance(v, Decimal):
-        return float(v)
-    if hasattr(v, "isoformat"):
-        return v.isoformat()
-    return v
+def _where(col: str, since, until, relationship, employment) -> tuple[str, list]:
+    sql, params = "", []
+    for cond, v in ((f"{col} >= %s", since), (f"{col} < %s", until), ("p.bank_relationship = %s", relationship), ("p.employment_type = %s", employment)):
+        if v:
+            sql, params = sql + f" AND {cond}", params + [v]
+    return sql, params
 
 
-def overview(run=None, now: float | None = None) -> dict:
-    from app.config import settings
-    from app.lakehouse import _run
+def overview(conn, since=None, until=None, relationship=None, employment=None) -> dict:
+    """Applications by the day they were received, decisions by the day they were made, loans by the day they were released."""
+    base = " FROM applications ap JOIN applicants p ON p.id = ap.applicant_id "
+    w_app, p_app = _where("ap.created_at", since, until, relationship, employment)
+    w_dec, p_dec = _where("d.decided_at", since, until, relationship, employment)
+    w_dis, p_dis = _where("d.released_at", since, until, relationship, employment)
+    with conn.pipeline():
+        apps = conn.execute(f"SELECT ap.status, ap.requested_amount, p.bank_relationship, p.employment_type, to_char(ap.created_at {IST}, 'YYYY-MM') AS month"
+                            + base + "WHERE true" + w_app, p_app)
+        decs = conn.execute(f"SELECT d.outcome, d.decided_by_role, d.is_override, d.ai_recommendation_snapshot ->> 'recommendation' AS ai, "
+                            f"to_char(d.decided_at {IST}, 'YYYY-MM') AS month, extract(epoch FROM d.decided_at - ap.created_at) / 86400 AS tat_days, "
+                            "p.bank_relationship, p.employment_type, t.amount AS approved_amount FROM decisions d JOIN applications ap ON ap.id = d.application_id "
+                            "JOIN applicants p ON p.id = ap.applicant_id " + LATEST_APPROVED + " WHERE true" + w_dec, p_dec)
+        dis = conn.execute("SELECT d.net_amount, t.amount, t.rate_bp, t.tenure_months FROM disbursements d JOIN applications ap ON ap.id = d.application_id "
+                           "JOIN applicants p ON p.id = ap.applicant_id " + LATEST_APPROVED + " WHERE d.status = 'RELEASED'" + w_dis, p_dis)
+    return summarise(apps.fetchall(), decs.fetchall(), dis.fetchall())
 
-    run = run or _run
-    now = time.time() if now is None else now
-    if "at" in _cache and now - _cache["at"] < CACHE_SECONDS:
-        return _cache["data"]
-    # all the KPI queries at once: one after another they take about a second each
-    with ThreadPoolExecutor(max_workers=len(QUERIES)) as ex:
-        futures = {k: ex.submit(run, sql.replace("{P}", settings.gcp_project), {}) for k, sql in QUERIES.items()}
-        data = {k: [{c: _plain(v) for c, v in r.items()} for r in f.result()] for k, f in futures.items()}
-    hist = [r for r in data["monthly"] if r["source"] == "HISTORICAL"]
-    live = [r for r in data["monthly"] if r["source"] == "LIVE"]
-    decided = lambda rs: sum(r["decisions"] for r in rs)  # noqa: E731
-    approved = lambda rs: sum(r["approved"] for r in rs)  # noqa: E731
-    ai = data["ai_vs_human"]
-    headline = {
-        "historical": {"decisions": decided(hist), "approval_rate": approved(hist) / decided(hist) if decided(hist) else None,
-                       "avg_tat_days": sum(r["tat_days_total"] for r in hist) / decided(hist) if decided(hist) else None,
-                       "approved_amount": sum(r["approved_amount"] or 0 for r in hist)},
-        "live": {"decisions": decided(live), "approval_rate": approved(live) / decided(live) if decided(live) else None,
-                 "override_rate": sum(r["decisions"] for r in ai if r["is_override"]) / sum(r["decisions"] for r in ai) if ai else None,
-                 "disbursed_net": sum(r["net_amount"] or 0 for r in data["disbursements"])},
-        "portfolio": {"loans": sum(r["loans"] for r in data["portfolio"]), "outstanding": sum(r["outstanding"] or 0 for r in data["portfolio"] if r["status"] != "CLOSED")},
+
+def _rate(approved: int, declined: int):
+    return approved / (approved + declined) if approved + declined else None
+
+
+def summarise(apps: list[dict], decs: list[dict], dis: list[dict]) -> dict:
+    """Pure: the rows in, the dashboard out. Approval rate = approved / (approved + declined); a referral to the Branch Manager is not a final decision."""
+    num = lambda v: float(v or 0)  # noqa: E731
+    final = [d for d in decs if d["outcome"] in ("APPROVED", "DECLINED")]
+    approved = [d for d in final if d["outcome"] == "APPROVED"]
+    n_app, n_dec = len(approved), len(final) - len(approved)
+
+    months: dict[str, dict] = {}
+    for a in apps:
+        months.setdefault(a["month"], {"received": 0, "approved": 0, "declined": 0})["received"] += 1
+    for d in final:
+        months.setdefault(d["month"], {"received": 0, "approved": 0, "declined": 0})[d["outcome"].lower()] += 1
+    monthly = [{"month": m, **v, "approval_rate": _rate(v["approved"], v["declined"])} for m, v in sorted(months.items())]
+
+    def segment(field: str) -> list[dict]:
+        keys = sorted({r[field] or "UNKNOWN" for r in apps} | {r[field] or "UNKNOWN" for r in final})
+        out = []
+        for k in keys:
+            mine = [a for a in apps if (a[field] or "UNKNOWN") == k]
+            ok = sum(1 for d in final if (d[field] or "UNKNOWN") == k and d["outcome"] == "APPROVED")
+            no = sum(1 for d in final if (d[field] or "UNKNOWN") == k and d["outcome"] == "DECLINED")
+            out.append({"key": k, "applications": len(mine), "approved": ok, "declined": no, "approval_rate": _rate(ok, no),
+                        "avg_requested": sum(num(a["requested_amount"]) for a in mine) / len(mine) if mine else None})
+        return out
+
+    roles = {}
+    for d in decs:
+        r = roles.setdefault(d["decided_by_role"], {"role": d["decided_by_role"], "approved": 0, "declined": 0, "referred": 0, "overrides": 0})
+        r[d["outcome"].lower()] += 1
+        r["overrides"] += bool(d["is_override"])
+    ai: dict[tuple, int] = {}
+    for d in final:
+        ai[(d["ai"] or "NONE", d["outcome"])] = ai.get((d["ai"] or "NONE", d["outcome"]), 0) + 1
+
+    book_amount = sum(num(r["amount"]) for r in dis)
+    bands = [{"band": label, "loans": 0, "amount": 0.0} for _, label in BANDS]
+    for r in dis:
+        i = next(i for i, (top, _) in enumerate(BANDS) if top is None or num(r["amount"]) <= top)
+        bands[i]["loans"] += 1
+        bands[i]["amount"] += num(r["amount"])
+    by_status = {s: 0 for s in STATUSES}
+    for a in apps:
+        by_status[a["status"]] = by_status.get(a["status"], 0) + 1
+
+    return {
+        "headline": {
+            "applications": len(apps), "requested_amount": sum(num(a["requested_amount"]) for a in apps),
+            "approved": n_app, "declined": n_dec, "referred": sum(1 for d in decs if d["outcome"] == "REFERRED"), "approval_rate": _rate(n_app, n_dec),
+            "avg_tat_days": sum(num(d["tat_days"]) for d in final) / len(final) if final else None,
+            "approved_amount": sum(num(d["approved_amount"]) for d in approved),
+            "override_rate": sum(1 for d in final if d["is_override"]) / len(final) if final else None,
+        },
+        "monthly": monthly,
+        "pipeline": [{"status": s, "applications": n} for s, n in by_status.items()],
+        "ai_vs_human": [{"ai_recommendation": k[0], "outcome": k[1], "decisions": n} for k, n in sorted(ai.items())],
+        "by_employment": segment("employment_type"),
+        "by_relationship": segment("bank_relationship"),
+        "by_role": sorted(roles.values(), key=lambda r: r["role"]),
+        "loan_book": {"loans": len(dis), "sanctioned": book_amount, "net_disbursed": sum(num(r["net_amount"]) for r in dis),
+                      "weighted_rate": sum(num(r["amount"]) * num(r["rate_bp"]) / 100 for r in dis) / book_amount if book_amount else None,
+                      "avg_tenure_months": sum(r["tenure_months"] or 0 for r in dis) / len(dis) if dis else None, "bands": bands},
+        "as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
-    result = {"headline": headline, **data, "as_of": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-              "labels": {"historical": "History from the data generator (2024-2026), not real Bank of Baroda data",
-                         "live": "Decisions and disbursements made in this app", "data": ""}}
-    _cache.update(at=now, data=result)
-    return result
