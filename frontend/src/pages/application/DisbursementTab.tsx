@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle2, CircleDashed, Landmark, Save, UserCheck } from 'lucide-react'
+import { Check, CheckCircle2, CircleDashed, Landmark, MailCheck, Save, Send, UserCheck, X, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { ConfirmDialog, ReasonDialog } from '@/components/Dialogs'
 import { Figure, FiguresPanel } from '@/components/Figure'
 import { Banner } from '@/components/Labels'
-import { StatusPill } from '@/components/StatusPill'
 import { api } from '@/lib/api'
 import { useAction, useApi } from '@/lib/useApi'
 import { ROLE_LABEL, type Role } from '@/lib/session'
@@ -13,12 +12,58 @@ import { dateIN, dateTimeIN, inr, months } from '@/lib/format'
 import type { DisbursementView } from '@/lib/types'
 import type { TabProps } from '@/pages/ApplicationDetail'
 import { emailMoving } from '@/pages/application/SanctionTab'
+import { useStaged } from '@/pages/application/EmailProgress'
 import { BlockSkeleton } from '@/components/AppShell'
+import { cn } from '@/lib/utils'
+
+/** After the release: the confirmation email on its way to the customer, step by step (same motion as the decision email). */
+function ConfirmationEmail({ e, releasedAt }: { e: NonNullable<DisbursementView['confirmation_email']>; releasedAt: string | undefined }) {
+  const failed = ['FAILED', 'BOUNCED', 'COMPLAINED'].includes(e.status)
+  const sent = ['SENT', 'DELAYED', 'DELIVERED', 'BOUNCED', 'COMPLAINED'].includes(e.status)
+  const live = emailMoving(e) && !e.last_error
+  const steps: { label: string; Icon: LucideIcon; done: boolean }[] = [
+    { label: 'Released', Icon: Check, done: true },
+    { label: 'Email sent', Icon: Send, done: sent },
+    { label: 'Delivered', Icon: MailCheck, done: e.status === 'DELIVERED' },
+  ]
+  const real = steps.findIndex((s) => !s.done)
+  const end = real < 0 ? steps.length : real
+  const shown = useStaged(end, releasedAt)  // just released: walk from "Email sent" to where the email really is
+  const staging = shown < end
+  const at = staging ? shown : real
+  const line = staging ? (shown === 1 ? 'Sending the confirmation email…' : 'Email sent, waiting for delivery…')
+    : failed ? 'The email could not be delivered.' : at < 0 ? 'The customer has been told by email.'
+    : sent ? (live ? 'Email sent, waiting for delivery…' : 'Email sent.')
+    : live ? 'Sending the confirmation email…' : 'The email is waiting and will be sent automatically.'
+  return (
+    <section className="card arrive space-y-4">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="section-head">Disbursement confirmation email</h2>
+        <p key={line} role="status" className={cn('arrive text-sm', failed ? 'text-problem' : at < 0 ? 'text-good' : 'text-ink-2')}>{line}</p>
+      </div>
+      <ol className="flex">
+        {steps.map(({ label, Icon, done }, i) => {
+          const state = staging ? (i < shown ? 'done' : i === shown ? 'active' : 'todo')
+            : done ? 'done' : i !== at ? 'todo' : failed ? 'failed' : live ? 'active' : 'todo'
+          const Shown = state === 'failed' ? X : Icon
+          return (
+            <li key={label} data-state={state} className="mail-step">
+              {i > 0 && <span className="mail-step__line" aria-hidden="true" />}
+              <span className="mail-step__dot"><Shown className="size-4" aria-hidden="true" /></span>
+              <span className="text-xs">{label}</span>
+            </li>
+          )
+        })}
+      </ol>
+      <p className="text-xs text-muted-foreground">To {e.to_address}{e.last_error && <span className="text-problem"> · {e.last_error}</span>}</p>
+    </section>
+  )
+}
 
 export function DisbursementTab({ app, reload }: TabProps) {
   const run = useAction()
   const { data: v, error, loading, reload: again } = useApi<DisbursementView>(`/applications/${app.id}/disbursement?v=${app.version}`,
-    { pollMs: 4000, until: (x) => !emailMoving(x.confirmation_email) })
+    { pollMs: 2000, until: (x) => !emailMoving(x.confirmation_email) })
   const [items, setItems] = useState<Record<string, boolean>>({})
   const [note, setNote] = useState('')
   useEffect(() => {
@@ -120,14 +165,7 @@ export function DisbursementTab({ app, reload }: TabProps) {
         </section>
       </div>
 
-      {v.confirmation_email && (
-        <section className="card flex flex-wrap items-center gap-2 text-sm">
-          <span className="font-medium">Disbursement confirmation email</span>
-          <StatusPill status={v.confirmation_email.status} />
-          <span className="text-xs text-muted-foreground">to {v.confirmation_email.to_address}</span>
-          {v.confirmation_email.last_error && <span className="text-xs text-problem">{v.confirmation_email.last_error}</span>}
-        </section>
-      )}
+      {v.confirmation_email && <ConfirmationEmail e={v.confirmation_email} releasedAt={d?.released?.at} />}
     </div>
   )
 }

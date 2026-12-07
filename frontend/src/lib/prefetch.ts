@@ -8,7 +8,6 @@ const FIRST_SCREENS: { any: string[]; paths: string[] }[] = [
   { any: ['enquiry.manage'], paths: ['/customers/suggest?q=00'] },
   { any: ['enquiry.manage', 'enquiry.view'], paths: ['/enquiries?status=DRAFT', '/enquiries?status=CONVERTED', '/enquiries?status=CLOSED'] },
   { any: ['application.view'], paths: ['/applications', '/applications?status=SANCTIONED', '/applications?status=DISBURSED', '/kyc?limit=1000'] },
-  { any: ['decision.make'], paths: ['/review/queue?scope=all&limit=200', '/review/queue?scope=mine&limit=200', '/review/queue?scope=unassigned&limit=200'] },
   { any: ['analytics.view'], paths: ['/analytics/overview'] },
 ]
 

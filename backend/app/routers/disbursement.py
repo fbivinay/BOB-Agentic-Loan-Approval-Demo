@@ -107,7 +107,8 @@ def view(app_id: UUID, staff: Staff = Depends(require_permission("disbursement.v
             "released": None if d["status"] != "RELEASED" else {
                 "simulated_reference": d["simulated_reference"], "loan_account_number": d["loan_account_number"], "first_emi_date": d["first_emi_date"].isoformat(),
                 "net_amount": str(d["net_amount"]), "by": people.get(d["released_by"]), "role": d["released_by_role"], "at": d["released_at"].isoformat()}},
-        "confirmation_email": None if email is None else {"status": email["status"], "to_address": email["to_address"], "last_error": email["last_error"]},
+        "confirmation_email": None if email is None else {"status": email["status"], "to_address": email["to_address"], "last_error": email["last_error"],
+                                                            "updated_at": email["updated_at"].isoformat()},
         "actions": {
             "record_acceptance": "disbursement.track" in p and a["status"] == "SANCTIONED" and not (d and d["acceptance_recorded_at"]),
             "update_checklist": "disbursement.track" in p and a["status"] == "SANCTIONED" and bool(d and d["acceptance_recorded_at"]) and status != "RELEASED",

@@ -24,7 +24,6 @@ const EnquiryNew = page(() => import('@/pages/EnquiryNew'), 'EnquiryNew')
 const EnquiryDetail = page(() => import('@/pages/EnquiryDetail'), 'EnquiryDetail')
 const Applications = page(() => import('@/pages/Applications'), 'Applications')
 const ApplicationDetail = page(() => import('@/pages/ApplicationDetail'), 'ApplicationDetail')
-const ReviewQueue = page(() => import('@/pages/ReviewQueue'), 'ReviewQueue')
 const Kyc = page(() => import('@/pages/Kyc'), 'Kyc')
 const KycDetail = page(() => import('@/pages/KycDetail'), 'KycDetail')
 const Disbursements = page(() => import('@/pages/Disbursements'), 'Disbursements')
@@ -60,7 +59,6 @@ export default function App() {
                 <Route path="/enquiries/:id" element={<EnquiryDetail />} />
                 <Route path="/applications" element={<Applications />} />
                 <Route path="/applications/:id/:tab?" element={<ApplicationDetail />} />
-                <Route path="/review" element={<ReviewQueue />} />
                 <Route path="/kyc" element={<Kyc />} />
                 <Route path="/kyc/:id" element={<KycDetail />} />
                 <Route path="/disbursements" element={<Disbursements />} />

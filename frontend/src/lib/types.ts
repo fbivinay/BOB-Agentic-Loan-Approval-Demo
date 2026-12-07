@@ -238,7 +238,7 @@ export type DisbursementView = {
     checklist: { item: string; label: string; done: boolean }[]; checklist_note: string | null; checklist_completed_by: string | null
     released: null | { simulated_reference: string; loan_account_number: string; first_emi_date: string; net_amount: string; by: string | null; role: string; at: string }
   }
-  confirmation_email: { status: string; to_address: string; last_error: string | null } | null
+  confirmation_email: { status: string; to_address: string; last_error: string | null; updated_at: string } | null
   actions: { record_acceptance: boolean; update_checklist: boolean; release: boolean }
   permission_label: string
 }
