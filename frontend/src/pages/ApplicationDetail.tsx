@@ -3,7 +3,7 @@ import { NavLink, Navigate, useParams } from 'react-router-dom'
 import { PageHead } from '@/components/PageHead'
 import { PageSkeleton } from '@/components/AppShell'
 import { Figure, FiguresPanel } from '@/components/Figure'
-import { AiPill, Banner } from '@/components/Labels'
+import { Banner } from '@/components/Labels'
 import { Pill, StatusPill } from '@/components/StatusPill'
 import { Need } from '@/components/ProtectedRoute'
 import { useApi } from '@/lib/useApi'
@@ -37,12 +37,14 @@ export const TABS: Tab[] = [
   { key: 'decision', label: 'Decision', show: (a) => reached(a, 'AI_ASSESSED'), Component: DecisionTab },
   { key: 'sanction', label: 'Sanction pack', show: (a) => reached(a, 'APPROVED'), Component: SanctionTab },
   { key: 'disbursement', label: 'Disbursement', show: (a, me) => reached(a, 'SANCTIONED') && me.permissions.includes('disbursement.view'), Component: DisbursementTab },
-  { key: 'history', label: 'History', show: () => true, Component: HistoryTab },
+  { key: 'history', label: 'Audit trail', show: () => true, Component: HistoryTab },
 ]
 
+const RISK_TONE = { Good: 'good', Moderate: 'watch', Risky: 'problem' } as const
+
 // Just after conversion the server is still filling in the email and address (from the records and the ID proof): keep reading until they land.
-// ponytail: a fixed 30 s window from creation; a server flag for "still filling" if that ever takes longer.
-const settling = (a: Application) => a.status === 'INTAKE' && a.intake.missing_details.length > 0 && Date.now() - Date.parse(a.created_at) < 30_000
+// ponytail: a fixed 90 s window from creation; a server flag for "still filling" if that ever takes longer.
+const settling = (a: Application) => a.status === 'INTAKE' && a.intake.missing_details.length > 0 && Date.now() - Date.parse(a.created_at) < 90_000
 const busy = (a: Application) => a.status === 'DOCS_VERIFIED' || a.documents.some((d) => d.status === 'UPLOADED' || d.status === 'AWAITING_OCR') || settling(a)
 
 export function ApplicationDetail() {
@@ -58,15 +60,14 @@ function Detail() {
   const { me } = useSession()
   // Re-read every 4 s while a document is being processed or the assessment is running, then stop.
   const { data: app, error, reload } = useApi<Application>(`/applications/${id}`, { pollMs: 4000, until: (a) => !busy(a) })
-  const assessed = app && reached(app, 'AI_ASSESSED')
-  const { data: review } = useApi<{ ai: { recommendation: string | null } }>(assessed ? `/applications/${id}/review` : null)
 
   if (error) return <Banner tone="problem">{error.message}</Banner>
   if (!app || !me) return <PageSkeleton />
   const tabs = TABS.filter((t) => t.show(app, me))
   const current = tabs.find((t) => t.key === tab)
   if (!current) return <Navigate to={`/applications/${id}`} replace />
-  const eligible = [...app.terms].reverse().find((t) => t.kind === 'ELIGIBLE')
+  // the EMI of the approved loan once there is one, else of the loan asked for
+  const loan = [...app.terms].reverse().find((t) => t.kind === 'APPROVED') ?? app.terms.find((t) => t.kind === 'REQUESTED')
 
   return (
     <div className="space-y-6">
@@ -83,9 +84,10 @@ function Detail() {
       />
       <FiguresPanel cols={3}>
         <Figure label="Requested" value={inr(app.requested.amount)} note={months(app.requested.tenure_months)} />
-        <Figure label="Eligible under the policy engine" value={eligible ? inr(eligible.amount) : '—'}
-          note={eligible ? `${eligible.rate_percent}% · ${months(eligible.tenure_months)}` : undefined} />
-        <Figure label="AI recommendation" value={<div className="flex justify-center pt-2 text-sm font-normal tracking-normal"><AiPill recommendation={review?.ai.recommendation} /></div>} />
+        <Figure label="EMI" value={loan ? inr(loan.emi) : '—'} note={loan && `a month at ${loan.rate_percent}%${loan.kind === 'APPROVED' ? ` for the approved ${inr(loan.amount)}` : ''}`} />
+        <div className="grid" title={app.risk ? `${app.risk.why}. AI recommendation, human decides.` : undefined}>
+          <Figure label="AI recommendation" value={app.risk?.word ?? '—'} tone={app.risk ? RISK_TONE[app.risk.word] : undefined} />
+        </div>
       </FiguresPanel>
       <nav className="flex gap-1 border-b border-line" aria-label="Application sections">
         {tabs.map((t) => (

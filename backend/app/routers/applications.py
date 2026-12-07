@@ -29,8 +29,10 @@ from app.auth import Staff, require_permission
 from app.config import settings
 from app.db import get_conn, staff_tx
 from app.lakehouse import get_lakehouse
-from app.policy import indicative
+from app import income_proof
+from app.policy import engine, finance, indicative
 from app.routers.enquiries import LIST_LIMIT, active_rule_set, in_period, bank_facts, get_today
+from app.sanction import inr
 from app.storage import MAX_BYTES, get_storage, sniff
 
 router = APIRouter(tags=["applications"])
@@ -80,7 +82,8 @@ class Withdraw(BaseModel):
 # ---------------------------------------------------------------- helpers
 APP_SQL = ("SELECT ap.*, a.customer_id, a.bank_relationship, a.full_name, a.date_of_birth, a.gender, a.mobile, a.email, a.pan, a.residency_status, "
            "a.is_staff, a.employment_type, a.address_line, a.city, a.state, a.pincode, e.docs_checklist AS enquiry_checklist, "
-           "e.reference AS enquiry_reference, e.indicative -> 'inputs' AS enquiry_inputs "
+           "e.reference AS enquiry_reference, e.indicative -> 'inputs' AS enquiry_inputs, e.indicative AS enquiry_estimate, "
+           "EXISTS (SELECT 1 FROM enquiry_documents x WHERE x.enquiry_id = ap.enquiry_id AND x.reading ?| array['accepted', 'accepted_checks'] AND NOT x.reading ? 'removed') AS problem_passed "
            "FROM applications ap JOIN applicants a ON a.id = ap.applicant_id LEFT JOIN enquiries e ON e.id = ap.enquiry_id WHERE ap.id = %s")
 
 
@@ -156,7 +159,9 @@ def view(conn, row: dict) -> dict:
         "declared": {"monthly_net": str(row["declared_monthly_net"]) if row["declared_monthly_net"] is not None else None,
                      "other_lender_emi": str(row["existing_monthly_emi"]) if row["existing_monthly_emi"] is not None else None,
                      "credit_history": row["declared_credit_history"]},
-        "terms": [{"kind": t["kind"], "amount": str(t["amount"]), "rate_percent": f"{Decimal(t['rate_bp']) / 100:.2f}", "tenure_months": t["tenure_months"]} for t in terms],
+        "terms": [{"kind": t["kind"], "amount": str(t["amount"]), "rate_percent": f"{Decimal(t['rate_bp']) / 100:.2f}", "tenure_months": t["tenure_months"],
+                   "emi": str(finance.emi(t["amount"], t["rate_bp"], t["tenure_months"]))} for t in terms],
+        "risk": risk(row, terms),
         "income_credited_here": row["income_credited_here"],
         "intake": {"completed": row["intake_completed_at"] is not None,
                    "completed_at": row["intake_completed_at"].isoformat() if row["intake_completed_at"] else None, "missing_details": missing_details(row)},
@@ -164,6 +169,43 @@ def view(conn, row: dict) -> dict:
         "kyc": kyc_on_file(row, p, kyc_docs.fetchall() if p else []),
         "created_at": row["created_at"].isoformat(), "updated_at": row["updated_at"].isoformat(),
     }
+
+
+def risk(row: dict, terms: list[dict]) -> dict | None:
+    """The AI's view of the request in one word (Good, Moderate or Risky) with the reason: from the checks already done at the enquiry (the
+    documents read, the CIBIL score, the EMIs against the income), then brought in line with the formal assessment once there is one.
+    Demo assumption: 750 or more and at most 80% of the EMI limit is Good. It decides nothing: a person does."""
+    est, rec = row.get("enquiry_estimate") or {}, row.get("ai_recommendation")
+    word = why = None
+    if est.get("existing_emis") is not None:
+        score = (est.get("credit") or {}).get("score")
+        income, limit = Decimal(est.get("income_used") or 0), Decimal(est.get("foir_limit_percent") or 50)
+        asked = next((t for t in terms if t["kind"] == "REQUESTED"), None)
+        emis = Decimal(est["existing_emis"]) + (finance.emi(asked["amount"], asked["rate_bp"], asked["tenure_months"]) if asked else 0)
+        share = emis * 100 / income if income else None
+        if score is not None and 0 <= score < 650:
+            word, why = "Risky", f"CIBIL score {score} is below 650"
+        elif share is not None and share > limit:
+            word, why = "Risky", f"All EMIs would take {share:.0f}% of the income; the limit is {limit}%"
+        elif share is not None and not est.get("likely_eligible", True):
+            word, why = "Risky", "Not eligible on the enquiry's checks"
+        elif share is None:
+            word, why = "Moderate", "The income is not known yet"
+        elif score is None or score < 750:
+            word, why = "Moderate", f"CIBIL score {score}" if score is not None and score >= 0 else "No CIBIL score"
+        elif share > limit * Decimal("0.8"):
+            word, why = "Moderate", f"All EMIs would take {share:.0f}% of the income; the limit is {limit}%"
+        elif row.get("problem_passed"):
+            word, why = "Moderate", "A document problem was passed by staff"
+        else:
+            word, why = "Good", f"CIBIL score {score}; all EMIs would take {share:.0f}% of the income"
+    if rec == engine.REC_NO:
+        return {"word": "Risky", "why": why if word == "Risky" else "The formal assessment found the request potentially ineligible"}
+    if rec == engine.REC_REFER and word != "Risky":
+        return {"word": "Moderate", "why": why if word == "Moderate" else "The formal assessment refers it for further review"}
+    if rec == engine.REC_OK and word != "Good":  # the assessment sizes the loan to what can be repaid
+        return {"word": "Moderate" if word else "Good", "why": why or "Recommended by the formal assessment"}
+    return {"word": word, "why": why} if word else None
 
 
 def kyc_on_file(row: dict, p: dict | None, docs: list[dict]) -> dict | None:
@@ -217,10 +259,13 @@ def autofill_details(conn, lakehouse, row: dict, staff: Staff) -> list[str]:
             for k, v in parse_address(f["value"]).items():
                 if k in missing:
                     found.setdefault(k, v)
-    try:
-        found = ApplicantDetails(**found).model_dump(exclude_none=True)  # the same rules as an officer's entry
-    except Exception:  # noqa: BLE001  a value that fails them is left for the officer
-        return []
+    ok = {}
+    for k, v in found.items():
+        try:
+            ok |= ApplicantDetails(**{k: v}).model_dump(exclude_none=True)  # the same rules as an officer's entry
+        except ValueError:  # a value that fails them is left for the officer; the others are still filled
+            continue
+    found = ok
     if not found:
         return []
     with staff_tx(conn, staff.user_id, staff.role):
@@ -300,6 +345,73 @@ def update_applicant(app_id: UUID, body: ApplicantDetails, staff: Staff = Depend
         sets = ", ".join(f"{k} = %s" for k in changes)
         conn.execute(f"UPDATE applicants SET {sets} WHERE id = %s", [*(v.strip() if isinstance(v, str) else v for v in changes.values()), row["applicant_id"]])  # noqa: S608
     return view(conn, load(conn, app_id))
+
+
+@router.post("/applications/{app_id}/intake/autofill")
+def autofill_intake(app_id: UUID, staff: Staff = Depends(require_permission("application.intake")), conn=Depends(get_conn), lakehouse=Depends(get_lakehouse)):
+    """Fills the details still missing as the intake opens: the officer does not wait for the documents to be read first."""
+    return {"filled": autofill_details(conn, lakehouse, load(conn, app_id), staff)}
+
+
+STEP = {"DOCS_PENDING": "Intake completed", "DISCREPANCY": "Discrepancy found", "DOCS_VERIFIED": "Documents confirmed", "AI_ASSESSED": "AI assessment done",
+        "FORWARDED": "Sent for review", "UNDER_REVIEW": "Review started", "APPROVED": "Approved", "DECLINED": "Declined", "RECONSIDERATION": "Reconsideration",
+        "SANCTIONED": "Sanction letter issued", "DISBURSED": "Loan disbursed", "APPLICATION_TAKEOVER": "Taken over", "REFERRED_TO_BRANCH_MANAGER": "Referred to the Branch Manager",
+        "TERM_CHANGE": "Terms adjusted", "DECISION_OVERRIDE": "Decision differs from the AI's"}
+TONE = {"DISCREPANCY": "watch", "DECLINED": "problem", "DECISION_OVERRIDE": "watch"}
+
+
+@router.get("/applications/{app_id}/audit-trail")
+def audit_trail(app_id: UUID, staff: Staff = Depends(require_permission("application.view")), conn=Depends(get_conn)):
+    """The whole journey in short, oldest first: from the enquiry (started, documents, problems passed, converted) to where it is now."""
+    with conn.pipeline():  # one round trip
+        a = conn.execute("SELECT reference, enquiry_id, created_by, created_at FROM applications WHERE id = %s", (app_id,))
+        e = conn.execute("SELECT e.* FROM enquiries e JOIN applications ap ON ap.enquiry_id = e.id WHERE ap.id = %s", (app_id,))
+        files = conn.execute("SELECT d.doc_type, d.original_name, d.reading, d.uploaded_by, d.uploaded_at FROM enquiry_documents d JOIN applications ap ON ap.enquiry_id = d.enquiry_id "
+                             "WHERE ap.id = %s ORDER BY d.uploaded_at", (app_id,))
+        checked = conn.execute("SELECT count(*) AS n, max(reviewed_at) AS at FROM documents WHERE application_id = %s AND auto_verified AND status = 'VERIFIED'", (app_id,))
+        events = conn.execute("SELECT event_type, actor_type, actor_id, actor_role, before_state, after_state, reason, occurred_at FROM audit_events WHERE application_id = %s AND event_type IN "
+                              "('STATUS_TRANSITION', 'APPLICATION_TAKEOVER', 'REFERRED_TO_BRANCH_MANAGER', 'TERM_CHANGE', 'DECISION_OVERRIDE') ORDER BY id", (app_id,))
+        people = conn.execute("SELECT user_id, full_name, role FROM staff_profiles")
+    a, e, files, checked, events = found(a.fetchone()), e.fetchone(), files.fetchall(), checked.fetchone(), events.fetchall()
+    people = {str(r["user_id"]): r for r in people.fetchall()}
+    out = []
+
+    def add(at, title, by=None, note=None, tone="neutral", role=None):
+        who = people.get(str(by)) if by else None
+        out.append({"at": (datetime.fromisoformat(at) if isinstance(at, str) else at).isoformat(), "title": title, "by": who["full_name"] if who else None,
+                    "role": role or (who["role"] if who else None), "note": note, "tone": tone})
+
+    if e:
+        score = ((e["indicative"] or {}).get("credit") or {}).get("score")
+        add(e["created_at"], "Enquiry started", e["created_by"], " · ".join([e["reference"], f"{inr(e['requested_amount']).replace('Rs. ', '₹').removesuffix('.00')} for {e['requested_tenure_months']} months"]
+                                                                          + ([f"CIBIL score {score}" if score >= 0 else "No CIBIL score"] if score is not None else [])))
+        batch: list[dict] = []  # uploads within 10 minutes of each other by one person are one step
+        for d in [*files, None]:
+            if batch and (d is None or d["uploaded_by"] != batch[-1]["uploaded_by"] or (d["uploaded_at"] - batch[-1]["uploaded_at"]).total_seconds() > 600):
+                kinds: dict[str, int] = {}
+                for x in batch:
+                    k = income_proof.LABEL[x["doc_type"]]
+                    kinds[k] = kinds.get(k, 0) + 1
+                add(batch[-1]["uploaded_at"], "Documents uploaded, read by AI", batch[0]["uploaded_by"], ", ".join(f"{k} x {n}" if n > 1 else k for k, n in kinds.items()))
+                batch = []
+            if d:
+                batch.append(d)
+        for d in files:
+            r = d["reading"] or {}
+            if r.get("accepted"):
+                add(r["accepted"]["at"], "Problem verified and passed", r["accepted"]["by"], "; ".join(r.get("problems", [])), "watch")
+            for c in r.get("accepted_checks", []):
+                add(c["at"], "Problem verified and passed", c["by"], c["text"].replace("the bank statement's credits", "the bank statement's monthly average is"), "watch")
+            if r.get("removed"):
+                add(r["removed"]["at"], "Document removed", r["removed"]["by"], d["original_name"], "watch")
+    add(a["created_at"], "Converted to application", a["created_by"], a["reference"])
+    if checked["n"] and checked["at"]:
+        add(checked["at"], "Documents verified by AI", None, f"{checked['n']} document{'s' if checked['n'] > 1 else ''}", "good")
+    for x in events:
+        code = (x["after_state"] or {}).get("status") if x["event_type"] == "STATUS_TRANSITION" else x["event_type"]
+        title = "Discrepancy resolved" if code == "DOCS_PENDING" and (x["before_state"] or {}).get("status") == "DISCREPANCY" else STEP.get(code, str(code).replace("_", " ").capitalize())
+        add(x["occurred_at"], title, x["actor_id"], x["reason"], TONE.get(code, "good"), x["actor_role"])
+    return {"steps": sorted(out, key=lambda s: datetime.fromisoformat(s["at"]))}
 
 
 @router.patch("/applications/{app_id}/income-account")

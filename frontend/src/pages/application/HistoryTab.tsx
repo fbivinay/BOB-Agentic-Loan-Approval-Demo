@@ -1,31 +1,39 @@
+import { ArrowDown } from 'lucide-react'
 import { Banner } from '@/components/Labels'
-import { Timeline } from '@/components/Timeline'
+import { BlockSkeleton } from '@/components/AppShell'
 import { useApi } from '@/lib/useApi'
 import { ROLE_LABEL, type Role } from '@/lib/session'
-import { statusLabel, tone } from '@/lib/status'
-import type { ReviewView } from '@/lib/types'
+import { dateTimeIN } from '@/lib/format'
+import type { Tone } from '@/lib/status'
+import { cn } from '@/lib/utils'
 import type { TabProps } from '@/pages/ApplicationDetail'
-import { BlockSkeleton } from '@/components/AppShell'
 
-const EVENT: Record<string, string> = {
-  APPLICATION_TAKEOVER: 'Taken over', TERM_CHANGE: 'Terms adjusted', DECISION_RECORDED: 'Decision recorded', DECISION_OVERRIDE: 'Decision overrode the AI',
-}
+type Step = { at: string; title: string; by: string | null; role: string | null; note: string | null; tone: Tone }
+const EDGE: Record<Tone, string> = { good: 'border-l-good', watch: 'border-l-watch', problem: 'border-l-problem', neutral: 'border-l-brand' }
 
-/** The audit trail of the application's journey: who moved it, when and why. */
+/** The whole journey in short, from the enquiry to now: one box per step, an arrow down to the next. */
 export function HistoryTab({ app }: TabProps) {
-  const { data: r, error } = useApi<ReviewView>(`/applications/${app.id}/review?v=${app.version}`)
+  const { data, error } = useApi<{ steps: Step[] }>(`/applications/${app.id}/audit-trail?v=${app.version}`)
   if (error) return <Banner tone="problem">{error.message}</Banner>
-  if (!r) return <BlockSkeleton />
+  if (!data) return <BlockSkeleton />
   return (
-    <section className="card space-y-3">
-      <h2 className="section-head">History</h2>
-      <Timeline items={r.history.map((h) => ({
-        at: h.at,
-        title: h.event === 'STATUS_TRANSITION' ? `${h.from ? statusLabel(h.from) : 'Created'} → ${statusLabel(h.to ?? '')}` : EVENT[h.event] ?? statusLabel(h.event),
-        by: h.actor_type === 'SYSTEM' ? 'System' : h.by ? `${h.by}${h.role ? ` (${ROLE_LABEL[h.role as Role] ?? h.role})` : ''}` : null,
-        note: h.reason,
-        tone: h.event === 'STATUS_TRANSITION' ? tone(h.to) : h.event === 'DECISION_OVERRIDE' ? 'watch' : 'neutral',
-      }))} />
+    <section className="card space-y-4">
+      <h2 className="section-head">Audit trail</h2>
+      <ol className="mx-auto max-w-2xl">
+        {data.steps.map((s, i) => (
+          <li key={`${s.at}-${i}`}>
+            {i > 0 && <ArrowDown className="trail-arrow mx-auto my-1.5 size-5 text-brand" style={{ animationDelay: `${(i % 6) * 160}ms` }} aria-hidden="true" />}
+            <div className={cn('rounded-xl border border-l-4 border-border bg-surface px-4 py-2.5', EDGE[s.tone])}>
+              <p className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm font-medium">
+                {s.title}<span className="text-xs font-normal text-muted-foreground">{dateTimeIN(s.at)}</span>
+              </p>
+              <p className="text-xs [overflow-wrap:anywhere] text-muted-foreground">
+                {[s.by ? `${s.by}${s.role ? ` (${ROLE_LABEL[s.role as Role] ?? s.role})` : ''}` : 'System', s.note].filter(Boolean).join(' · ')}
+              </p>
+            </div>
+          </li>
+        ))}
+      </ol>
     </section>
   )
 }

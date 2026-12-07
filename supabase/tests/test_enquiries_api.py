@@ -181,7 +181,16 @@ def test_an_income_mismatch_uses_the_lower_income_and_blocks_conversion_until_pa
     assert r.status_code == 200, r.text
     e = r.json()
     assert e["indicative"]["income_used"] == "54000" and e["problem_items"] == [] and not any("lower income" in n for n in e["indicative"]["notes"])
-    assert go().status_code == 201
+    r = go()
+    assert r.status_code == 201
+    aid = r.json()["application_id"]
+    a = lo.get(f"/applications/{aid}").json()
+    assert a["risk"]["word"] in ("Moderate", "Risky") and Decimal(a["terms"][0]["emi"]) > 0
+    assert lo.post(f"/applications/{aid}/intake/autofill").json() == {"filled": []}  # nothing missing
+    assert lo.post(f"/applications/{aid}/intake/complete", json={"expected_version": a["version"]}).status_code == 200
+    steps = lo.get(f"/applications/{aid}/audit-trail").json()["steps"]
+    assert [s["title"] for s in steps] == ["Enquiry started", "Documents uploaded, read by AI", "Problem verified and passed", "Converted to application", "Intake completed"]
+    assert all(s["by"] for s in steps) and "Salary slip" in steps[1]["note"]
 
 
 def test_a_name_date_of_birth_or_pan_problem_blocks_conversion_until_passed(api, env, files):

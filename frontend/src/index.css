@@ -907,3 +907,8 @@ html[data-no-cover] .splash { display: none; }
 .ai-review__step.is-active { opacity: 1; transform: translateX(2px); }
 .ai-review__step.is-done { opacity: 0.8; }
 @media (prefers-reduced-motion: reduce) { .ai-review__orb { animation: none; } }
+
+/* audit trail: the arrow between two steps drifts down, one after another (only transform and opacity: no lag) */
+.trail-arrow { animation: trail-arrow 1.5s ease-in-out infinite; }
+@keyframes trail-arrow { 0%, 100% { transform: translateY(-3px); opacity: 0.35; } 50% { transform: translateY(3px); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .trail-arrow { animation: none; } }

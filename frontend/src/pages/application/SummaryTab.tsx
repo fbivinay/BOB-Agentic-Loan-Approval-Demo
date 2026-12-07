@@ -44,6 +44,11 @@ export function SummaryTab({ app, reload }: TabProps) {
     setForm(next.form)
     setFilled((f) => [...f, ...next.filled])
   }, [JSON.stringify(initial)])
+  // anything still missing is filled in from the bank's and PAN records as the intake opens
+  const incomplete = open && app.intake.missing_details.length > 0
+  useEffect(() => {
+    if (incomplete) void api<{ filled: string[] }>(`/applications/${app.id}/intake/autofill`, { method: 'POST' }).then((r) => { if (r.filled.length) reload() }).catch(() => {})
+  }, [app.id, incomplete])
   const [saving, setSaving] = useState(false)
 
   async function save() {

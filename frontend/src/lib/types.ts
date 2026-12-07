@@ -112,7 +112,8 @@ export type Application = {
   }
   requested: { amount: string; tenure_months: number }
   declared: { monthly_net: string | null; other_lender_emi: string | null; credit_history: string | null }
-  terms: { kind: string; amount: string; rate_percent: string; tenure_months: number }[]
+  terms: { kind: string; amount: string; rate_percent: string; tenure_months: number; emi: string }[]
+  risk: { word: 'Good' | 'Moderate' | 'Risky'; why: string } | null
   intake: { completed: boolean; completed_at: string | null; missing_details: string[] }
   income_credited_here: boolean
   checklist: {
