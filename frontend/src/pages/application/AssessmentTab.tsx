@@ -68,7 +68,7 @@ export function AssessmentTab({ app, reload }: TabProps) {
   const docs = a.run.steps.find((x) => x.step === 'load_application')?.verified_documents
   // what the AI did, one plain line a step
   const did: [string, string][] = [
-    ['Checked the documents', Array.isArray(docs) ? `${docs.length} verified` : 'Verified'],
+    ['Checked the documents', Array.isArray(docs) ? `${docs.filter((d) => d !== 'PHOTOGRAPH').length} verified` : 'Verified'],
     ['Read the credit report', o.credit_profile?.score != null && o.credit_profile.score >= 0 ? `CIBIL score ${o.credit_profile.score}` : o.credit_lookup.found ? 'No CIBIL score' : 'No record found'],
     ['Worked out the income', income?.monthly ? `${inr(income.monthly)} a month` : 'Not known'],
     ['Added up the EMIs already paid', `${inr(obligations?.monthly ?? 0)} a month`],

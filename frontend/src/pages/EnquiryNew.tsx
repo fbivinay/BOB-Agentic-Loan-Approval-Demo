@@ -83,7 +83,6 @@ function NewEnquiry() {
   const [proofs, setProofs] = useState<{ type: IncomeType; file: File }[]>([])
   const [progress, setProgress] = useState<string | null>(null)
   const employment = mode === 'existing' ? customer?.employment_type ?? '' : person.employment_type
-  const REQ: Record<IncomeType, string> = { ITR: 'ITR_2Y', SALARY_SLIP: 'SALARY_SLIPS_3M', BANK_STATEMENT: 'BANK_STATEMENT_6M', PAN_CARD: 'PAN_CARD', AADHAAR_MASKED: 'ADDRESS_PROOF', PASSPORT: 'ADDRESS_PROOF', DRIVING_LICENCE: 'ADDRESS_PROOF', PENSION_ORDER: 'PENSION_PROOF' }
   // the files chosen in one section (ID proof, or income proof), each removable before saving
   const staged = (group: DocGroup) => proofs.some((p) => groupOf(p.type) === group) && (
     <ul className="divide-y divide-line rounded-lg border border-border">
@@ -97,8 +96,8 @@ function NewEnquiry() {
     </ul>
   )
   const pick = (type: IncomeType, files: File[]) => {
-    const bad = files.filter((f) => checkUpload(f, REQ[type]))
-    setProblem(bad.length ? bad.map((f) => `${f.name}: ${checkUpload(f, REQ[type])}`).join('. ') : null)
+    const bad = files.filter((f) => checkUpload(f))
+    setProblem(bad.length ? bad.map((f) => `${f.name}: ${checkUpload(f)}`).join('. ') : null)
     setProofs((p) => [...p, ...files.filter((f) => !bad.includes(f)).map((file) => ({ type, file }))])
   }
   const [checking, setChecking] = useState(false)

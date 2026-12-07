@@ -54,7 +54,7 @@ function UploadRow({ appId, code, accepts, onDone }: { appId: string; code: stri
   async function pick(files: File[]) {
     setBusy(true)
     for (const f of files) {  // one file's problem is shown and the rest still go up
-      const problem = checkUpload(f, code)
+      const problem = checkUpload(f)
       if (problem) {
         toast.error(`${f.name}: ${problem}`)
         continue
@@ -77,7 +77,7 @@ function UploadRow({ appId, code, accepts, onDone }: { appId: string; code: stri
           {accepts.map((t) => <option key={t} value={t}>{statusLabel(t)}</option>)}
         </select>
       )}
-      <input ref={input} type="file" accept={code === 'PHOTOGRAPH' ? 'image/png,image/jpeg' : 'application/pdf,image/png,image/jpeg'} hidden
+      <input ref={input} type="file" accept="application/pdf,image/png,image/jpeg" hidden
         multiple={sectionOf(code) === 'income'} onChange={(e) => { const files = [...(e.target.files ?? [])]; e.target.value = ''; void pick(files) }} data-requirement={code} />
       <Button size="sm" variant="outline" disabled={busy} onClick={() => input.current?.click()}>
         {busy ? <Loader2 className="animate-spin" /> : <Upload />} Upload

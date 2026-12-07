@@ -144,7 +144,7 @@ function Detail() {
             setUploading(group)
             for (const [i, file] of files.entries()) {  // one after another: each upload updates the same enquiry
               setUploadingFile(files.length > 1 ? `, file ${i + 1} of ${files.length}` : '')
-              const bad = checkUpload(file, type)
+              const bad = checkUpload(file)
               if (bad) toast.error(`${file.name}: ${bad}`)
               else await run(() => api(`/enquiries/${e.id}/documents?doc_type=${type}&file_name=${encodeURIComponent(file.name)}`, { method: 'PUT', file }),
                 { ok: files.length > 1 ? `${file.name} read` : 'Document read', onDone: reload })

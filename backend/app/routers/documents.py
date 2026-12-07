@@ -145,7 +145,7 @@ def accept(app_id: UUID, doc_id: UUID, body: Accept, staff: Staff = Depends(requ
     if d["status"] not in ("EXTRACTED", "NEEDS_MANUAL_REVIEW"):
         raise HTTPException(409, "Only a document waiting for a person can be verified and passed")
     fields = fields_of(conn, doc_id)
-    if not fields and d["doc_type"] != "PHOTOGRAPH":
+    if not fields:
         raise HTTPException(422, "Nothing was read from this document: open Review and key its values in first")
     flagged = {f["field"]: f["value"] for f in fields if f["source"] == "AI_EXTRACTED" and f["check_note"] and f["value"] is not None}
     if flagged:

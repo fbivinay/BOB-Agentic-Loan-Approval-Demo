@@ -7,8 +7,7 @@ Every rule applies as it does for a person at the desk, including four-eyes and 
 
 The staff work is what a person would do: documents are checked against the image (the value printed on the synthetic document, from the
 generator's record of what it printed, is keyed or confirmed), discrepancies are resolved with a note, decisions follow the AI
-recommendation except where a reviewer has a reason. Each synthetic customer also gets a generated application form (PDF with a text layer)
-and a placeholder photograph, both marked synthetic, because the dataset has none.
+recommendation except where a reviewer has a reason.
 
     backend/.venv/Scripts/python scripts/seed_demo.py --plan                   # show the plan, change nothing
     backend/.venv/Scripts/python scripts/seed_demo.py --cases 1 --target FORWARDED
@@ -94,7 +93,7 @@ def plan(n_apps: int, n_enq: int, seed: int, customers: dict, docs: dict) -> lis
     return cases
 
 
-# ---------------------------------------------------------------- synthetic photograph
+# ---------------------------------------------------------------- synthetic certificates
 def certificate(title: str, lines: list[tuple[str, str]]) -> bytes:
     """A simple born-digital certificate (business registration or pension payment order), marked SAMPLE / DEMO."""
     from reportlab.lib.pagesizes import A4
@@ -132,21 +131,6 @@ def extra_documents(cust: dict, cid: str, wanted: set, have: set) -> list[tuple]
         out.append(("PENSION_PROOF", "PENSION_ORDER", "pension_order.pdf",
                     certificate("Pension Payment Order", [("Pensioner", cust["full_name"]), ("PPO number", ppo), ("Monthly pension (Rs)", amount)]), f))
     return out
-
-
-def photograph(name: str) -> bytes:
-    from PIL import Image, ImageDraw
-
-    img = Image.new("RGB", (360, 450), (226, 222, 216))
-    d = ImageDraw.Draw(img)
-    d.ellipse((120, 70, 240, 200), fill=(150, 140, 132))
-    d.ellipse((60, 220, 300, 520), fill=(150, 140, 132))
-    d.rectangle((0, 400, 360, 450), fill=(255, 255, 255))
-    d.text((12, 410), "SYNTHETIC PHOTO - not a real person", fill=(90, 90, 90))
-    d.text((12, 428), name[:40], fill=(90, 90, 90))
-    buf = io.BytesIO()
-    img.save(buf, "PNG")
-    return buf.getvalue()
 
 
 # ---------------------------------------------------------------- driver
@@ -399,9 +383,6 @@ def upload_and_verify(d: Desk, c: dict, a: dict, cust: dict, docs: dict) -> None
         if req in wanted and req not in have:
             files.append((req, x["doc_type"], x["file_name"], read_doc(x["file_name"]), json.loads(x["expected_fields"])))
             have.add(req)
-    name = cust["full_name"]
-    if "PHOTOGRAPH" in wanted and "PHOTOGRAPH" not in have:
-        files.append(("PHOTOGRAPH", "PHOTOGRAPH", "photograph.png", photograph(name), {}))
     files += extra_documents(cust, c["customer_id"], wanted, have)
     if c["target"] == "DOCS_PENDING":
         files = files[: max(1, len(files) // 2)]  # some documents still to come

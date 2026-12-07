@@ -50,7 +50,6 @@ FIELDS: dict[str, dict[str, tuple[str, str]]] = {
     "BUSINESS_PROOF": {"business_name": ("text", "business name"), "registration_number": ("text", "registration or GSTIN number"),
                        "proprietor_name": ("text", "proprietor or partner name")},
     "PENSION_ORDER": {"pensioner_name": ("text", "pensioner name"), "ppo_number": ("text", "pension payment order number"), "monthly_pension": ("amount", "monthly pension")},
-    "PHOTOGRAPH": {},
     "EMPLOYMENT_PROOF": {"employee_name": ("text", "employee name"), "employer": ("text", "employer"), "designation": ("text", "designation"),
                          "date_of_joining": ("date", "date of joining")},
 }
