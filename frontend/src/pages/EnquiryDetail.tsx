@@ -126,7 +126,7 @@ function Detail() {
             ))}
           </ul>
         )}
-        {editable && problems.length > 0 && <Banner tone="watch">Verify and pass this before converting.</Banner>}
+        {editable && problems.length > 0 && <Banner tone="watch">Verify and pass, or remove the wrong document, before converting.</Banner>}
         {missing.length > 0 && <Banner tone="watch">Still required before converting: {missing.join(' and ')}.</Banner>}
         {group === 'income' && e.indicative.income_check && <IncomeCheckResult check={e.indicative.income_check} customerId={e.applicant.customer_id} />}
         {docs.length > 0

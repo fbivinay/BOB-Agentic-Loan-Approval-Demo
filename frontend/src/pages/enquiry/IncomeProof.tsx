@@ -98,7 +98,7 @@ export function DocumentsSummary({ e }: { e: Enquiry }) {
     return { group, mistakes, passed, notNeeded, unchecked, missing: !docs.length && !notNeeded, kinds: [...new Set(docs.map((d) => INCOME_TYPES.find((t) => t.code === d.doc_type)?.label ?? d.doc_type))] }
   })
   // papers with no upload here (business proof) are taken in the application
-  const later = e.indicative.documents.required.filter((d) => !['PAN_CARD', 'ADDRESS_PROOF', 'ITR_2Y', 'PENSION_PROOF'].includes(d.code))
+  const later = e.indicative.documents.required.filter((d) => !['PAN_CARD', 'ADDRESS_PROOF', 'BANK_STATEMENT_6M', 'ITR_2Y', 'PENSION_PROOF'].includes(d.code))
   return (
     <section className="card space-y-3">
       <h2 className="section-head">Documents</h2>
