@@ -41,7 +41,8 @@ export const TERMS: Doc = {
     ] },
     { title: 'The AI', points: [
       'The AI reads documents, checks them against the application and the bank\'s published policy, and recommends one of three outcomes. It can be wrong.',
-      'Only an Assistant Manager or a Branch Manager can approve or decline, and never the same person who prepared the file.',
+      'Only an Assistant Manager or a Branch Manager can approve or decline. A Loan Officer never can.',
+      'A manager never decides a file they started (raised the enquiry or converted it) or worked on. The other manager does.',
       'Check the documents and figures on the screen before you rely on what the AI says.',
     ] },
     { title: 'Loans, money and emails', points: [

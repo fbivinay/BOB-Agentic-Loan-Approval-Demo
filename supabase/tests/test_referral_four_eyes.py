@@ -150,3 +150,32 @@ def test_only_an_assistant_manager_can_refer_to_the_branch_manager(conn):
     v = conn.execute("SELECT version FROM applications WHERE id = %s", (app,)).fetchone()["version"]
     with expect_error(conn, INSUFFICIENT_PRIVILEGE):
         conn.execute("SELECT app_refer_to_branch_manager(%s, %s, %s, %s)", (app, bm, v, NOTE))
+
+
+def started_by(conn, enquiry_by, converted_by):
+    """An application converted by `converted_by` from an enquiry raised by `enquiry_by`; intake done by a Loan Officer."""
+    lo = staff(conn, LO)
+    app = application(conn, lo)
+    enq = conn.execute("INSERT INTO enquiries (applicant_id, requested_amount, requested_tenure_months, created_by) "
+                       "SELECT applicant_id, 500000, 36, %s FROM applications WHERE id = %s RETURNING id", (enquiry_by, app)).fetchone()["id"]
+    conn.execute("SELECT set_config('app.in_workflow_fn', 'on', true)")
+    conn.execute("UPDATE applications SET enquiry_id = %s, created_by = %s WHERE id = %s", (enq, converted_by, app))
+    conn.execute("SELECT set_config('app.in_workflow_fn', 'off', true)")
+    return app
+
+
+def test_the_manager_who_started_a_file_never_decides_it_the_other_manager_does(conn):
+    lo, am, bm = staff(conn, LO), staff(conn, AM), staff(conn, BM)
+    processed = lambda app, who: conn.execute("SELECT processed_by(%s, %s) AS p", (app, who)).fetchone()["p"]  # noqa: E731
+    by_am = started_by(conn, am, am)  # the Assistant Manager raised the enquiry and converted it
+    assert processed(by_am, am) and not processed(by_am, bm)
+    by_bm = started_by(conn, bm, lo)  # the Branch Manager raised the enquiry; a Loan Officer converted it
+    assert processed(by_bm, bm) and not processed(by_bm, am)
+    by_lo = started_by(conn, lo, lo)  # a Loan Officer's file: either manager may decide it
+    assert not processed(by_lo, am) and not processed(by_lo, bm)
+    force(conn, by_am, "UNDER_REVIEW", "RECOMMENDED_FOR_APPROVAL", assigned=am)
+    with expect_error(conn, INSUFFICIENT_PRIVILEGE, "four-eyes"):
+        decide(conn, by_am, am, "APPROVED")
+    force(conn, by_lo, "UNDER_REVIEW", "RECOMMENDED_FOR_APPROVAL", assigned=lo)
+    with expect_error(conn, INSUFFICIENT_PRIVILEGE, "only an active Assistant Manager or Branch Manager"):
+        decide(conn, by_lo, lo, "APPROVED")  # the Loan Officer never decides, whatever the file

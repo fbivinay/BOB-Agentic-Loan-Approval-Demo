@@ -9,7 +9,7 @@ import { Banner } from '@/components/Labels'
 import { Pill, StatusPill } from '@/components/StatusPill'
 import { api } from '@/lib/api'
 import { useAction, useApi } from '@/lib/useApi'
-import { ROLE_LABEL, type Role } from '@/lib/session'
+import { ROLE_LABEL, useSession, type Role } from '@/lib/session'
 import { dateTimeIN, inr, months } from '@/lib/format'
 import { statusLabel } from '@/lib/status'
 import { checkTerms, percentToBp } from '@/lib/terms'
@@ -92,6 +92,7 @@ function AdjustTerms({ r, onDone }: { r: ReviewView; onDone: () => void }) {
 }
 
 export function DecisionTab({ app, reload }: TabProps) {
+  const { me } = useSession()
   const run = useAction()
   const { data: r, error, loading, reload: again } = useApi<ReviewView>(`/applications/${app.id}/review?v=${app.version}`)
   if (error) return <Banner tone="problem">{error.message}</Banner>
@@ -178,7 +179,8 @@ export function DecisionTab({ app, reload }: TabProps) {
           </Banner>
         )}
         {A.four_eyes && ['FORWARDED', 'UNDER_REVIEW', 'RECONSIDERATION'].includes(r.application.status) && (
-          <Banner tone="brand" hint="Four-eyes rule: two people check every loan. One prepares it, another approves it.">Sent for review. To be verified by {r.application.referral?.to_role === 'BRANCH_MANAGER' ? 'the Branch Manager' : 'an Assistant Manager or Branch Manager'}.</Banner>
+          <Banner tone="brand" hint="Four-eyes rule: two people check every loan. One prepares it, another approves it. A manager who raised the enquiry or worked on the file never approves it; the other manager does.">Sent for review. To be verified by {r.application.referral?.to_role === 'BRANCH_MANAGER' || me?.role === 'ASSISTANT_MANAGER' ? 'the Branch Manager'
+            : me?.role === 'BRANCH_MANAGER' ? 'an Assistant Manager' : 'an Assistant Manager or Branch Manager'}.</Banner>
         )}
         {A.branch_manager_busy && <Banner>The Branch Manager worked on this file, so it cannot be forwarded to them. You decide it.</Banner>}
         {A.approve && !cur && <Banner tone="watch">No eligible amount, so no terms to approve.</Banner>}

@@ -43,6 +43,7 @@ Product: the standard Baroda Personal Loan, demo only. Every figure is a `DEMO_A
 3. *As an Assistant Manager, I approve exactly the terms I saw, or decline with a reason, so that the decision is recorded and audited.*
    - Overriding the AI needs a written reason and writes `DECISION_OVERRIDE`.
    - If the terms changed since I opened the file, the approval is refused.
+   - The Loan Officer never decides. A manager who raised the enquiry, converted it or worked on the file never decides it; the other manager does. A Loan Officer's file may be decided by either manager (migration 0038, owner request 2026-12-07).
 4. *As any staff member, I release a simulated disbursement once the loan is approved and the customer accepts, so that the customer receives the confirmation.*
    - Four-eyes sits on the approval; after it, one person may record the acceptance, complete the checklist and release (migration 0021, owner request 2026-12-02).
    - No real transaction happens.
