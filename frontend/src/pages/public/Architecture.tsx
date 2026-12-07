@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Landmark, Users } from 'lucide-react'
 import {
-  siFastapi, siGithub, siGithubactions, siGmail, siGooglebigquery, siGooglegemini, siLanggraph, siReact, siRender,
+  siDocker, siFastapi, siGithub, siGithubactions, siGmail, siGooglebigquery, siGooglegemini, siLanggraph, siReact, siRender,
   siResend, siSupabase, siVercel, type SimpleIcon,
 } from 'simple-icons'
 import { PublicLayout, Section } from '@/pages/public/PublicLayout'
@@ -50,6 +50,7 @@ const STAGES: Stage[] = [
     { logo: siGithubactions, name: 'GitHub Actions', lines: ['Hourly: copies events to BigQuery.', 'Daily: watches the bank’s rules.'] },
     { logo: Landmark, name: 'RBI · Bank of Baroda', lines: ['Official pages, read daily.', 'Changes become proposals.'] },
     { logo: siGithub, name: 'GitHub', lines: ['All the code lives here.', 'A push deploys everything.'] },
+    { logo: siDocker, name: 'Docker', lines: ['Tests only, never live.', 'A throwaway database for each run.'] },
   ] },
 ]
 
