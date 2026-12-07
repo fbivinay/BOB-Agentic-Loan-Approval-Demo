@@ -117,6 +117,7 @@ Demo data (owner tools, synthetic only):
 backend/.venv/Scripts/python scripts/seed_kyc.py                  # account-opening KYC records and SAMPLE / DEMO PDFs for the existing customers
 backend/.venv/Scripts/python scripts/seed_demo.py --plan          # ~100 enquiries / 60 applications driven through the real app (then: --workers 5)
 backend/.venv/Scripts/python scripts/backdate_demo.py --days 24 --dry-run   # spread the seeded history over past days (then --confirm <project-ref>)
+backend/.venv/Scripts/python scripts/backdate_demo.py --working-days --dry-run   # move activity off Sundays and 2nd/4th Saturdays (then --confirm <project-ref>)
 backend/.venv/Scripts/python scripts/seed_demo.py --upload-source # once: documents for the daily job (.github/workflows/demo-daily.yml)
 ```
 

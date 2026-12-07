@@ -2,6 +2,7 @@
 Auth, BigQuery and Supabase Storage are replaced by fakes; the database and its guards are real."""
 
 import hashlib
+from unittest import mock
 
 import psycopg
 import pytest
@@ -44,7 +45,9 @@ def storage(api):  # noqa: F811
 def new_app(api, **enquiry):  # noqa: F811
     lo = api.as_("LOAN_OFFICER")
     e = create(lo, **enquiry).json()
-    return lo.post(f"/enquiries/{e['id']}/convert", json={"expected_version": 1, "confirm": True}).json()["application_id"]
+    # these tests start from an application with no documents; that conversion needs the ID proof is tested in test_enquiries_api.py
+    with mock.patch("app.income_proof.missing_id", return_value=[]):
+        return lo.post(f"/enquiries/{e['id']}/convert", json={"expected_version": e["version"], "confirm": True}).json()["application_id"]
 
 
 def upload(c, app_id, requirement, doc_type, data=PDF, name="scan.pdf", mime="application/pdf"):
@@ -78,8 +81,8 @@ def test_existing_customer_intake_uses_bank_identity_and_freezes_a_checklist_wit
     assert a["status"] == "DOCS_PENDING" and a["version"] == 2 and a["intake"]["completed"]
     ck = a["checklist"]
     assert ck["frozen"] and ck["policy"].startswith("baroda_personal_loan #") and ck["basis"]["kyc_current"] and ck["basis"]["income_at_bob"]
-    assert [(i["code"], i.get("optional", False)) for i in ck["items"]] == [("APPLICATION_FORM", False), ("PHOTOGRAPH", False), ("ITR_2Y", True), ("SALARY_SLIPS_3M", True)]
-    assert {w["code"] for w in ck["waived"]} == {"PAN_CARD", "ADDRESS_PROOF", "BANK_STATEMENT_6M"}
+    assert [(i["code"], i.get("optional", False)) for i in ck["items"]] == [("PAN_CARD", False), ("ADDRESS_PROOF", False), ("ITR_2Y", True), ("SALARY_SLIPS_3M", True)]
+    assert {w["code"] for w in ck["waived"]} == {"BANK_STATEMENT_6M"}
     assert counts(env) == before  # intake starts no agent run, job, decision or discrepancy
     assert lo.post(f"/applications/{aid}/intake/complete", json={"expected_version": 2}).status_code == 409
     assert lo.patch(f"/applications/{aid}/applicant", json={"address_line": "Somewhere else entirely"}).status_code == 409
@@ -92,7 +95,7 @@ def test_existing_customer_intake_uses_bank_identity_and_freezes_a_checklist_wit
 def test_new_to_bank_registration_is_completed_at_intake_and_needs_full_kyc_documents(api):  # noqa: F811
     aid = new_app(api, applicant=NTB | {"mobile": "9567022222"}, declared_credit_history="NONE")
     lo = api.as_("LOAN_OFFICER")
-    assert set(lo.get(f"/applications/{aid}").json()["intake"]["missing_details"]) == {"pan", "address_line", "city", "state", "pincode"}
+    assert set(lo.get(f"/applications/{aid}").json()["intake"]["missing_details"]) == {"address_line", "city", "state", "pincode"}  # the PAN is taken at the enquiry
     assert lo.patch(f"/applications/{aid}/applicant", json={"pan": "ABCD1234F"}).status_code == 422  # not a PAN at all (real PANs are accepted, 0018)
     assert lo.patch(f"/applications/{aid}/applicant", json={"pincode": "012345"}).status_code == 422
     r = lo.patch(f"/applications/{aid}/applicant", json={"pan": "SYNP0457813K", "address_line": "22 Marine Drive", "city": "Kochi", "state": "Kerala",
@@ -100,7 +103,7 @@ def test_new_to_bank_registration_is_completed_at_intake_and_needs_full_kyc_docu
     assert r.status_code == 200 and r.json()["intake"]["missing_details"] == []
     a = lo.post(f"/applications/{aid}/intake/complete", json={"expected_version": 1}).json()
     assert a["status"] == "DOCS_PENDING" and a["checklist"]["waived"] == [] and not a["checklist"]["basis"]["kyc_current"]
-    assert [i["code"] for i in a["checklist"]["items"]] == ["APPLICATION_FORM", "PHOTOGRAPH", "PAN_CARD", "ADDRESS_PROOF", "SALARY_SLIPS_3M", "BANK_STATEMENT_6M"]
+    assert {i["code"] for i in a["checklist"]["items"]} == {"PAN_CARD", "ADDRESS_PROOF", "ITR_2Y", "SALARY_SLIPS_3M", "BANK_STATEMENT_6M"}
     assert not a["checklist"]["all_uploaded"]
 
 
@@ -133,10 +136,9 @@ def test_upload_checks_the_file_itself_and_stores_it_privately(api, env, storage
     assert path == f"{aid}/{d['id']}.pdf" and storage.objects[path] == (PDF, "application/pdf")  # the path is ours, never the user's
     assert upload(lo, aid, "PAN_CARD", "PAN_CARD").status_code == 409  # the same file twice
     assert upload(lo, aid, "ADDRESS_PROOF", "AADHAAR_MASKED", data=JPG, name="aadhaar.jpeg", mime="image/jpeg").status_code == 201
-    assert upload(lo, aid, "PHOTOGRAPH", "PHOTOGRAPH", data=PNG, name="photo.png", mime="image/png").status_code == 201
     a = lo.get(f"/applications/{aid}").json()
-    assert {i["code"]: i["uploaded"] for i in a["checklist"]["items"]} == {"APPLICATION_FORM": 0, "PHOTOGRAPH": 1, "PAN_CARD": 1, "ADDRESS_PROOF": 1,
-                                                                          "SALARY_SLIPS_3M": 0, "BANK_STATEMENT_6M": 0}
+    assert {i["code"]: i["uploaded"] for i in a["checklist"]["items"]} == {"PAN_CARD": 1, "ADDRESS_PROOF": 1, "ITR_2Y": 0, "SALARY_SLIPS_3M": 0,
+                                                                          "BANK_STATEMENT_6M": 0}
 
 
 @pytest.mark.parametrize("kw,code", [
@@ -144,7 +146,6 @@ def test_upload_checks_the_file_itself_and_stores_it_privately(api, env, storage
     (dict(requirement="PAN_CARD", doc_type="PAN_CARD", data=b"MZ\x90\x00binary", name="pan.pdf"), 415),  # not a PDF, PNG or JPEG
     (dict(requirement="PAN_CARD", doc_type="PAN_CARD", data=PDF, name="pan.png"), 415),            # name disagrees with contents
     (dict(requirement="PAN_CARD", doc_type="PAN_CARD", data=PDF, mime="image/png"), 415),          # declared type disagrees with contents
-    (dict(requirement="PHOTOGRAPH", doc_type="PHOTOGRAPH", data=PDF), 415),                        # a photograph is an image
     (dict(requirement="PAN_CARD", doc_type="PAN_CARD", data=b""), 422),
     (dict(requirement="PAN_CARD", doc_type="PAN_CARD", data=b"%PDF-" + b"0" * (10 * 1024 * 1024)), 413),
     (dict(requirement="MADE_UP", doc_type="PAN_CARD"), 422),
@@ -156,10 +157,10 @@ def test_bad_uploads_are_refused_and_nothing_is_stored(api, env, storage, kw, co
 
 
 def test_a_waived_requirement_cannot_be_uploaded_after_intake(api, storage):  # noqa: F811
-    aid = new_app(api, customer_id="BOB-C0027")
+    aid = new_app(api, customer_id="BOB-C0027", income_credited_here=True)
     lo = api.as_("LOAN_OFFICER")
     assert lo.post(f"/applications/{aid}/intake/complete", json={"expected_version": 1}).status_code == 200
-    assert upload(lo, aid, "PAN_CARD", "PAN_CARD").status_code == 422
+    assert upload(lo, aid, "BANK_STATEMENT_6M", "BANK_STATEMENT").status_code == 422
     assert upload(lo, aid, "SALARY_SLIPS_3M", "SALARY_SLIP").status_code == 201
 
 

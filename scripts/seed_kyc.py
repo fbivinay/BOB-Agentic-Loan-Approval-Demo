@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT / "backend"))
 from app import kyc  # noqa: E402
 from app.config import settings  # noqa: E402
 from app.storage import KYC_BUCKET, get_kyc_storage  # noqa: E402
+from backdate_demo import last_open  # noqa: E402
 
 CARD = (86 * mm, 54 * mm)
 WATERMARK = "SAMPLE / DEMO - NOT A GOVERNMENT DOCUMENT"
@@ -149,11 +150,12 @@ def main() -> int:
         with ThreadPoolExecutor(max_workers=8) as pool:
             for cu, out in pool.map(files, todo):
                 status = {"VERIFIED": "VERIFIED", "EXPIRED": "EXPIRED"}.get(cu["kyc_status"], "PENDING")
+                verified = cu["kyc_last_verified_on"] or (cu["customer_since"] if status != "PENDING" else None)
                 with conn.transaction():
                     p = kyc.create(conn, {"customer_id": cu["customer_id"], "pan": cu["pan"], "full_name": cu["full_name"], "date_of_birth": cu["date_of_birth"],
                                           "gender": cu["gender"] or None, "aadhaar_last4": cu["aadhaar_last4"], "address_line": cu["address_line"], "city": cu["city"],
                                           "state": cu["state"], "pincode": cu["pincode"], "kyc_status": status,
-                                          "verified_on": cu["kyc_last_verified_on"] or (cu["customer_since"] if status != "PENDING" else None)},
+                                          "verified_on": last_open(date.fromisoformat(str(verified))) if verified else None},
                                    "ACCOUNT_OPENING", "KYC at account opening (synthetic customer, SAMPLE / DEMO documents)")
                     for doc_type, path, sha in out:
                         kyc.add_document(conn, p["id"], doc_type, bucket=KYC_BUCKET, path=path, name=f"{doc_type.lower()}_{cu['customer_id']}.pdf",

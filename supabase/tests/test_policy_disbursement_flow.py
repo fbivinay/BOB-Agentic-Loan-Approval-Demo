@@ -168,7 +168,7 @@ def test_disbursement_is_simulated_tracked_and_released_only_by_an_authorised_hu
     with expect_error(conn, CHECK_VIOLATION):
         conn.execute(release, (am, *ref(), d))  # no acceptance, checklist not complete
     with expect_error(conn, INSUFFICIENT_PRIVILEGE, "disbursement.track"):
-        conn.execute("UPDATE disbursements SET acceptance_recorded_at = now(), acceptance_recorded_by = %s WHERE id = %s", (am, d))
+        conn.execute("UPDATE disbursements SET acceptance_recorded_at = now(), acceptance_recorded_by = %s WHERE id = %s", (uuid.uuid4(), d))
     conn.execute("UPDATE disbursements SET acceptance_recorded_at = now(), acceptance_recorded_by = %s WHERE id = %s", (lo, d))
     with expect_error(conn, CHECK_VIOLATION):
         conn.execute(release, (am, *ref(), d))  # checklist still incomplete
@@ -176,9 +176,9 @@ def test_disbursement_is_simulated_tracked_and_released_only_by_an_authorised_hu
         conn.execute("UPDATE disbursements SET status = 'CHECKLIST_COMPLETE', checklist = %s, checklist_completed_by = %s WHERE id = %s",
                      (json.dumps({"kfs_acknowledged": True, "original_kyc_verified": True}), lo, d))  # two items still open
     with expect_error(conn, INSUFFICIENT_PRIVILEGE, "disbursement.track"):
-        complete_checklist(conn, d, am)
+        complete_checklist(conn, d, uuid.uuid4())
     complete_checklist(conn, d, lo)
-    for who in (lo, None, uuid.uuid4()):
+    for who in (None, uuid.uuid4()):  # any of the three roles may release after approval (0021), never an unknown person or the system
         with expect_error(conn, INSUFFICIENT_PRIVILEGE, "disbursement.release"):
             conn.execute(release, (who, *ref(), d))
     with expect_error(conn, CHECK_VIOLATION):

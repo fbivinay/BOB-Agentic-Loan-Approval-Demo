@@ -61,7 +61,7 @@ def test_a_manager_who_forwarded_a_file_cannot_review_it_but_another_can(api, aw
     assert approve(bm, aid).status_code == 201
 
 
-def test_the_manager_who_processed_a_file_cannot_release_its_money(api, sw):  # noqa: F811
+def test_the_manager_who_processed_a_file_may_release_it_once_someone_else_approved_it(api, sw):  # noqa: F811
     aid = assessed(api, sw)
     am = api.as_(AM)
     assert am.post(f"/applications/{aid}/forward", json={"expected_version": ver(api, aid)}).status_code == 200
@@ -73,10 +73,8 @@ def test_the_manager_who_processed_a_file_cannot_release_its_money(api, sw):  # 
     assert lo.post(f"/applications/{aid}/disbursement/acceptance", json={"expected_version": ver(api, aid)}).status_code == 200
     assert lo.post(f"/applications/{aid}/disbursement/checklist", json={"expected_version": ver(api, aid), "items": ALL}).json()["status"] == "CHECKLIST_COMPLETE"
     am = api.as_(AM)
-    assert am.get(f"/applications/{aid}/disbursement").json()["actions"]["release"] is False
-    r = am.post(f"/applications/{aid}/disbursement/release", json={"expected_version": ver(api, aid), "confirm": True})
-    assert r.status_code == 403 and "four-eyes" in r.json()["detail"]
-    assert api.as_(BM).post(f"/applications/{aid}/disbursement/release", json={"expected_version": ver(api, aid), "confirm": True}).status_code == 201
+    assert am.get(f"/applications/{aid}/disbursement").json()["actions"]["release"] is True  # four-eyes sits on the approval (0021)
+    assert am.post(f"/applications/{aid}/disbursement/release", json={"expected_version": ver(api, aid), "confirm": True}).status_code == 201
 
 
 def test_the_database_refuses_a_decision_by_the_person_who_ran_the_intake(conn):

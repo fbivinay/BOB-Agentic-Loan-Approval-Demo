@@ -34,9 +34,9 @@ sys.path.insert(0, str(ROOT / "backend"))
 
 # children first; the circular links (applications <-> agent_runs, applications <-> enquiries) are cut on the application side first
 CLEAR = ["email_events", "email_outbox", "generated_documents", "disbursements", "application_terms", "term_changes", "decisions", "document_fields",
-         "extraction_corrections", "discrepancies", "documents", "jobs", "analytics_outbox", "agent_runs", "enquiries", "applications", "applicants",
+         "extraction_corrections", "discrepancies", "enquiry_documents", "documents", "jobs", "analytics_outbox", "agent_runs", "enquiries", "applications", "applicants",
          "usage_counters"]
-AUDIT_ENTITIES = ["applicants", "enquiries", "applications", "documents", "document_fields", "discrepancies", "extraction_corrections", "agent_runs",
+AUDIT_ENTITIES = ["applicants", "enquiries", "enquiry_documents", "applications", "documents", "document_fields", "discrepancies", "extraction_corrections", "agent_runs",
                   "application_terms", "term_changes", "decisions", "generated_documents", "email_outbox", "disbursements", "analytics_outbox"]
 BUCKETS = ["loan-documents", "generated-documents"]
 
@@ -59,10 +59,12 @@ def reset_database(conn) -> dict:
         # become current again, and each existing customer's record is restored from its version 1 snapshot. Credit profiles start afresh.
         for t in ("kyc_documents", "kyc_profile_history", "kyc_profiles", "simulated_credit_profiles"):
             conn.execute(f"ALTER TABLE {t} DISABLE TRIGGER USER")  # noqa: S608
-        conn.execute("DELETE FROM kyc_documents WHERE source <> 'ACCOUNT_OPENING' OR profile_id IN (SELECT id FROM kyc_profiles WHERE source = 'LOAN_ONBOARDING' AND customer_id IS NULL)")
+        from_loans = [r["id"] for r in conn.execute("SELECT id FROM kyc_profiles p WHERE customer_id IS NULL OR EXISTS (SELECT 1 FROM kyc_profile_history h "
+                                                    "WHERE h.profile_id = p.id AND h.version = 1 AND h.application_id IS NOT NULL)").fetchall()]
+        conn.execute("DELETE FROM kyc_documents WHERE source <> 'ACCOUNT_OPENING' OR profile_id = ANY(%s)", (from_loans,))
         conn.execute("UPDATE kyc_documents SET status = 'CURRENT', superseded_at = NULL")
-        conn.execute("DELETE FROM kyc_profile_history WHERE version > 1 OR profile_id IN (SELECT id FROM kyc_profiles WHERE customer_id IS NULL)")
-        conn.execute("DELETE FROM kyc_profiles WHERE customer_id IS NULL")
+        conn.execute("DELETE FROM kyc_profile_history WHERE version > 1 OR profile_id = ANY(%s)", (from_loans,))
+        conn.execute("DELETE FROM kyc_profiles WHERE id = ANY(%s)", (from_loans,))
         conn.execute("UPDATE kyc_profiles p SET full_name = h.snapshot->>'full_name', date_of_birth = (h.snapshot->>'date_of_birth')::date, "
                      "gender = h.snapshot->>'gender', aadhaar_last4 = h.snapshot->>'aadhaar_last4', address_line = h.snapshot->>'address_line', "
                      "city = h.snapshot->>'city', state = h.snapshot->>'state', pincode = h.snapshot->>'pincode', kyc_status = h.snapshot->>'kyc_status', "

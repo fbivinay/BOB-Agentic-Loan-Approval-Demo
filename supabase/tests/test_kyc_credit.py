@@ -16,7 +16,7 @@ from app.lakehouse import get_lakehouse
 from app.storage import get_kyc_storage
 from test_assessment_flow import CreditLakehouse
 from test_applications_api import PNG, new_app, upload  # noqa: F401
-from test_documents_flow import PAN_PDF, Storage, ef, make_pdf, ntb_docs_pending, run_all, world  # noqa: F401  (fixtures)
+from test_documents_flow import PAN_PDF, Storage, doc_row, ef, make_pdf, ntb_docs_pending, run_all, world  # noqa: F401  (fixtures)
 from test_enquiries_api import TODAY, FakeLakehouse, api, env  # noqa: F401  (fixtures)
 
 LO = "LOAN_OFFICER"
@@ -49,13 +49,13 @@ def seed_profile(admin, customer_id, pan, status):
 
 
 # ---------------------------------------------------------------- existing customers: reuse or refresh
-def test_verified_kyc_is_reused_and_pan_and_address_are_not_asked_for_again(api, kw):  # noqa: F811
+def test_verified_kyc_is_reused_though_the_id_proof_is_still_taken_for_every_loan(api, kw):  # noqa: F811
     seed_profile(kw["admin"], "BOB-C0027", "SYNP0213813F", "VERIFIED")
     aid = new_app(api, customer_id="BOB-C0027")
     lo = api.as_(LO)
     a = lo.post(f"/applications/{aid}/intake/complete", json={"expected_version": 1}).json()
     required = {i["code"] for i in a["checklist"]["items"]}
-    assert "PAN_CARD" not in required and "ADDRESS_PROOF" not in required
+    assert {"PAN_CARD", "ADDRESS_PROOF"} <= required
     assert a["kyc"]["reused"] is True and [d["doc_type"] for d in a["kyc"]["documents"]] == ["PAN_CARD"] and a["kyc"]["documents"][0]["is_sample"]
 
 
@@ -96,6 +96,8 @@ def _verified(api, w, aid, requirement, doc_type, data, answer):  # noqa: F811
     lo = api.as_(LO)
     d = upload(lo, aid, requirement, doc_type, data=data).json()
     run_all(w)
+    if doc_row(w, d["id"])["status"] == "VERIFIED":  # read cleanly and matching the applicant: verified by the AI (0030)
+        return d, lo.get(f"/applications/{aid}/documents/{d['id']}/review")
     return d, lo.post(f"/applications/{aid}/documents/{d['id']}/verify")
 
 
@@ -187,7 +189,7 @@ def test_credit_profile_is_the_same_on_every_check_within_the_month(api, kw):  #
     lo = api.as_(LO)
     a = lo.post("/credit-profile", json={"pan": "ABCPM1234Q"}).json()
     b = lo.post("/credit-profile", json={"pan": "ABCPM1234Q"}).json()
-    assert a == b and a["source"] == "SIMULATED" and "DEMO / SIMULATED" in a["label"]
+    assert a == b and a["source"] == "SIMULATED" and "not a credit bureau score" in a["label"]
     assert a["period_start"] == TODAY.replace(day=1).isoformat() and a["valid_until"] >= TODAY.isoformat()
     assert lo.post("/credit-profile", json={"pan": "not-a-pan"}).status_code == 422
     rows = kw["admin"].execute("SELECT count(*) AS n FROM simulated_credit_profiles WHERE pan = 'ABCPM1234Q'").fetchone()["n"]

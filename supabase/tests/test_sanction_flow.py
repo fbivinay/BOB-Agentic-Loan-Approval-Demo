@@ -75,22 +75,22 @@ def text(pdf):
     return " ".join(" ".join((p.extract_text() or "").split()) for p in PdfReader(io.BytesIO(pdf)).pages)
 
 
-def test_approval_issues_the_pack_sanctions_and_emails_it_once_with_the_three_pdfs(api, sw):  # noqa: F811
+def test_approval_issues_the_pack_sanctions_and_emails_it_once_with_the_four_pdfs(api, sw):  # noqa: F811
     aid = approved(api, sw, run=False)
     assert sw["admin"].execute("SELECT count(*) AS n FROM jobs WHERE application_id = %s AND kind = 'sanction_pack' AND status = 'QUEUED'", (aid,)).fetchone()["n"] == 1
     run_all(sw)
     assert status(sw, aid) == "SANCTIONED"
     p = api.get(f"/applications/{aid}/sanction-pack").json()
-    assert p["state"] == "ISSUED" and [d["kind"] for d in p["documents"]] == ["EMI_SCHEDULE", "KFS", "SANCTION_LETTER"]
+    assert p["state"] == "ISSUED" and [d["kind"] for d in p["documents"]] == ["EMI_SCHEDULE", "KFS", "SANCTION_LETTER", "TERMS_AND_CONDITIONS"]
     e = p["approval_email"]
-    assert e["status"] == "SENT" and e["to_address"] == "delivered@resend.dev" and e["attachments"] == 3
+    assert e["status"] == "SENT" and e["to_address"] == "delivered@resend.dev" and e["attachments"] == 4
     assert [x["event"] for x in e["events"]] == ["QUEUED", "SENT"]
 
     payload, key = sw["resend"].sent[0]
     assert len(sw["resend"].sent) == 1 and key == e["id"]  # the outbox id is the idempotency key
     assert payload["to"] == ["delivered@resend.dev"] and payload["from"] == "onboarding@resend.dev"
     ref = api.get(f"/applications/{aid}/review").json()["application"]["reference"]
-    assert sorted(a["filename"] for a in payload["attachments"]) == [f"{n}-{ref}.pdf" for n in ("EMI-Schedule", "Key-Facts-Statement", "Sanction-Letter")]
+    assert sorted(a["filename"] for a in payload["attachments"]) == [f"{n}-{ref}.pdf" for n in ("EMI-Schedule", "Key-Facts-Statement", "Sanction-Letter", "Terms-and-Conditions")]
     assert "not from Bank of Baroda" in payload["text"] and "redirected to a test inbox" in payload["text"]
     applicant = sw["admin"].execute("SELECT a.* FROM applicants a JOIN applications ap ON ap.applicant_id = a.id WHERE ap.id = %s", (aid,)).fetchone()
     for att in payload["attachments"]:

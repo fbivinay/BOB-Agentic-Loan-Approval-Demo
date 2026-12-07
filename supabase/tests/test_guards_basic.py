@@ -17,14 +17,16 @@ def as_role(conn, role: str, sql: str) -> None:
     conn.execute(sql)
 
 # The agreed permission matrix (role x permission). Anything not listed must be denied.
+# Migration 0021: after approval, any of the three records the acceptance, completes the checklist and releases.
 # Migration 0015: the managers can also run an application from enquiry to forward; the Assistant Manager can refer a file to the Branch Manager.
 SHARED_INTAKE = {"enquiry.manage", "application.intake", "document.verify", "application.forward"}
 MATRIX = {
-    LO: {"enquiry.manage", "application.intake", "document.verify", "application.forward", "assessment.view", "audit.view", "disbursement.track", "disbursement.view", "policy.view"},
+    LO: {"enquiry.manage", "application.intake", "document.verify", "application.forward", "assessment.view", "audit.view", "disbursement.track", "disbursement.release",
+         "disbursement.view", "policy.view"},
     AM: {"enquiry.view", "assessment.view", "audit.view", "decision.make", "disbursement.release", "disbursement.view", "analytics.view", "system.view", "policy.view",
-         *SHARED_INTAKE, "application.escalate"},
+         *SHARED_INTAKE, "application.escalate", "disbursement.track"},
     BM: {"enquiry.view", "assessment.view", "audit.view", "decision.make", "application.takeover", "application.refer", "terms.adjust", "policy.activate", "disbursement.release",
-         "disbursement.view", "analytics.view", "system.view", "policy.view", *SHARED_INTAKE},
+         "disbursement.view", "analytics.view", "system.view", "policy.view", *SHARED_INTAKE, "disbursement.track"},
 }
 EVERY = set().union(*MATRIX.values())
 
@@ -169,7 +171,7 @@ def test_indicative_figures_must_carry_the_not_an_offer_label(conn):
 def test_a_draft_has_no_path_to_agents_bureau_or_workflow_tables(conn):
     refs = conn.execute("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public' AND column_name LIKE '%enquiry%' "
                         "AND table_name NOT IN ('enquiries')").fetchall()
-    assert {(r["table_name"], r["column_name"]) for r in refs} == {("applications", "enquiry_id")}
+    assert {(r["table_name"], r["column_name"]) for r in refs} == {("applications", "enquiry_id"), ("enquiry_documents", "enquiry_id")}
     cols = {r["column_name"] for r in conn.execute("SELECT column_name FROM information_schema.columns WHERE table_name = 'enquiries'").fetchall()}
     assert not cols & {"ai_recommendation", "bureau_score", "decision", "policy_rule_set_id", "agent_run_id"}
 

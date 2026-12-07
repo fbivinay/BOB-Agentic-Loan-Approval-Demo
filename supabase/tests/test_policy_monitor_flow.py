@@ -108,6 +108,7 @@ class FactsGemini:
 @pytest.fixture
 def mw(api, env, monkeypatch):  # noqa: F811
     env["admin"].execute("DELETE FROM usage_counters")
+    env["admin"].execute("TRUNCATE policy_change_proposals")  # the same evidence never opens a proposal twice: each test starts with none
     http, store, gem = FakeHttp(), FakePolicyStore(), FactsGemini()
     deps = jobs.Deps(connect=None, storage=None, store=None, gemini=gem, model="gemini-test", gemini_cap=100, kick=False, http=http, policy_store=store,
                      policy_storage=Storage())
@@ -137,8 +138,7 @@ def test_the_internal_run_needs_the_token(api, mw):  # noqa: F811
     assert api.post("/internal/monitor/run", headers={"X-Internal-Token": "wrong"}).status_code == 401
 
 
-def test_first_run_baselines_every_source_reports_impacts_and_opens_proposals_but_changes_no_rule(api, mw):  # noqa: F811
-    before = mw["admin"].execute("SELECT id, content_sha256 FROM policy_rule_sets WHERE status = 'ACTIVE'").fetchone()
+def test_first_run_baselines_every_source_and_applies_only_figures_meant_for_everyone_that_pass_the_golden_cases(api, mw):  # noqa: F811
     res = run(api)
     assert res["status"] == "SUCCEEDED" and res["stale"]["stale"] is False and "Nothing is activated automatically" in res["markdown"]
     by = {s["source"]: s for s in res["sources"]}
@@ -148,18 +148,23 @@ def test_first_run_baselines_every_source_reports_impacts_and_opens_proposals_bu
     assert bob["classification"] == "RULE_IMPACT" and bob["layer_b"]["baseline"] is True
     kinds = {(i["kind"], i.get("parameter")) for i in bob["layer_c"]}
     assert ("RULE_IMPACT", "tenure.max_months") in kinds and ("RULE_IMPACT", "fees.processing_bp") in kinds
-    assert ("VERIFICATION_CANDIDATE", "loan.max_amount") in kinds and ("VERIFICATION_CANDIDATE", "loan.min_amount") in kinds
+    assert ("CONFIRMED", "loan.max_amount") in kinds and ("VERIFICATION_CANDIDATE", "loan.min_amount") in kinds
     assert not any(f["key"] == "processing_fee_max" for f in bob["layer_b"]["current"])  # the made-up value was dropped
     notif = api.get(f"/policy/reports/{by['rbi_notifications_13760']['report_id']}").json()
     assert notif["classification"] == "COMPLIANCE_ITEM" and notif["publication_date"] == "2026-11-25"
-    props = api.get("/policy/proposals", params={"status": "OPEN"}).json()["proposals"]
-    assert {(p["kind"], p["parameter"]) for p in props} >= {("RULE_CHANGE", "tenure.max_months"), ("VERIFY_VALUE", "loan.max_amount")}
-    tenure = next(p for p in props if p["parameter"] == "tenure.max_months")
+    props = {p["parameter"]: p for p in api.get("/policy/proposals").json()["proposals"]}
+    # proposals apply themselves (0022), except a figure that is only for one group of customers
+    assert {k: (p["kind"], p["status"]) for k, p in props.items()} == {
+        "loan.min_amount": ("VERIFY_VALUE", "ACTIVATED"), "fees.processing_bp": ("RULE_CHANGE", "ACTIVATED"), "tenure.max_months": ("RULE_CHANGE", "NOT_APPLIED")}
+    tenure = props["tenure.max_months"]
     assert tenure["official_value"]["number"] == "84" and tenure["evidence"]["quote"].startswith("Govt employees") and tenure["current_value"] == 60
-    after = mw["admin"].execute("SELECT id, content_sha256 FROM policy_rule_sets WHERE status = 'ACTIVE'").fetchone()
-    assert after == before  # the monitor wrote reports and proposals, never a rule
-    sent = " ".join(mw["gemini"].calls)  # only sources configured for facts, and only their matching passages, are sent
-    assert 1 <= len(mw["gemini"].calls) <= 4 and "Know Your Customer" not in sent and "Credit Risk" not in sent
+    rules = mw["admin"].execute("SELECT content, test_result FROM policy_rule_sets WHERE status = 'ACTIVE'").fetchone()
+    fee = rules["content"]["parameters"]["fees.processing_bp"]
+    assert rules["test_result"]["passed"] and (fee["value"], fee["confidence"]) == (200, "VERIFIED") and fee["source"]["quote"].startswith("Processing charges")
+    assert rules["content"]["parameters"]["tenure.max_months"]["value"] == 60
+    read = [c for c in mw["gemini"].calls if c.startswith("You read an official document")]  # the rest are one-line summaries of proposals
+    sent = " ".join(read)  # only sources configured for facts, and only their matching passages, are sent
+    assert 1 <= len(read) <= 4 and "Know Your Customer" not in sent and "Credit Risk" not in sent
 
 
 def test_an_unchanged_source_is_not_downloaded_again_or_sent_to_gemini_and_a_changed_one_is_reported(api, mw):  # noqa: F811
@@ -175,7 +180,8 @@ def test_an_unchanged_source_is_not_downloaded_again_or_sent_to_gemini_and_a_cha
     assert r["from_version"] == 1 and r["layer_a"]["changed"] and any("25.00" in x["text"] for x in r["layer_a"]["samples"])
     assert r["layer_b"]["changed"][0]["key"] == "loan_amount_max" and r["layer_b"]["changed"][0]["new"] == "Rs.25.00 lakhs"
     assert r["classification"] == "RULE_IMPACT" and [i["parameter"] for i in r["layer_c"] if i["kind"] == "RULE_IMPACT"] == ["loan.max_amount"]
-    assert len(api.get("/policy/proposals", params={"status": "OPEN"}).json()["proposals"]) >= 5  # the same evidence never opens a proposal twice
+    seen = [(p["parameter"], p["official_value"]["number"]) for p in api.get("/policy/proposals").json()["proposals"]]
+    assert len(seen) == len(set(seen)) and ("loan.max_amount", "2500000") in seen  # the same evidence never opens a proposal twice
 
 
 def test_a_feed_with_a_doctype_is_refused(api, mw):  # noqa: F811
@@ -185,16 +191,17 @@ def test_a_feed_with_a_doctype_is_refused(api, mw):  # noqa: F811
     assert feed["status"] == "error" and "refused" in feed["note"] and res["status"] == "PARTIAL"
 
 
-def test_a_person_drafts_from_proposals_the_golden_cases_run_and_only_then_activation(api, mw):  # noqa: F811
+def test_a_person_drafts_from_proposals_the_golden_cases_run_and_only_then_activation(api, mw, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("app.policy_auto.apply_open", lambda conn: [])  # proposals left open, as before they applied themselves (0022)
     run(api)
     props = {p["parameter"]: p for p in api.get("/policy/proposals", params={"status": "OPEN"}).json()["proposals"]}
-    verify = props["loan.max_amount"]
-    body = {"changes": {"loan.max_amount": {"value": 2000000, "confidence": "VERIFIED", "proposal_id": verify["id"]}},
-            "note": "Bank of Baroda product page states Rs 20 lakhs maximum"}
+    verify = props["loan.min_amount"]
+    body = {"changes": {"loan.min_amount": {"value": 50000, "confidence": "VERIFIED", "proposal_id": verify["id"]}},
+            "note": "Bank of Baroda product page states Rs 50,000 minimum"}
     assert api.as_(AM).post("/policy/rule-sets/draft", json=body).status_code == 403  # a demo permission held by the Branch Manager
     bm = api.as_(BM)
-    assert bm.post("/policy/rule-sets/draft", json=body | {"changes": {"loan.max_amount": {"value": 2000000, "confidence": "VERIFIED"}}}).status_code == 422
-    assert "official figure" in bm.post("/policy/rule-sets/draft", json=body | {"changes": {"loan.max_amount": {"value": 2500000, "confidence": "VERIFIED",
+    assert bm.post("/policy/rule-sets/draft", json=body | {"changes": {"loan.min_amount": {"value": 50000, "confidence": "VERIFIED"}}}).status_code == 422
+    assert "official figure" in bm.post("/policy/rule-sets/draft", json=body | {"changes": {"loan.min_amount": {"value": 60000, "confidence": "VERIFIED",
                                                                                                               "proposal_id": verify["id"]}}}).json()["detail"]
     r = bm.post("/policy/rule-sets/draft", json=body)
     assert r.status_code == 201, r.text
@@ -209,16 +216,17 @@ def test_a_person_drafts_from_proposals_the_golden_cases_run_and_only_then_activ
         mw["admin"].execute("UPDATE policy_rule_sets SET status = 'ACTIVE', approved_by = %s, activation_reason = 'bypass attempt' WHERE id = %s",
                             (mw["env"][BM].user_id, bad["id"]))
     assert bm.post(f"/policy/rule-sets/{d['id']}/activate", json={"reason": "short"}).status_code == 422
-    r = bm.post(f"/policy/rule-sets/{d['id']}/activate", json={"reason": "Maximum amount confirmed on the official product page"})
+    r = bm.post(f"/policy/rule-sets/{d['id']}/activate", json={"reason": "Minimum amount confirmed on the official product page"})
     assert r.status_code == 200 and r.json()["status"] == "ACTIVE"
     sets = {x["version"]: x for x in api.get("/policy/rule-sets").json()["rule_sets"]}
     assert sets[d["version"]]["status"] == "ACTIVE" and sets[d["version"]]["approved_by"] == "Test BRANCH_MANAGER"
-    assert api.get("/policy/proposals", params={"status": "ACTIVATED"}).json()["proposals"][0]["parameter"] == "loan.max_amount"
+    assert api.get("/policy/proposals", params={"status": "ACTIVATED"}).json()["proposals"][0]["parameter"] == "loan.min_amount"
     active = mw["admin"].execute("SELECT content FROM policy_rule_sets WHERE status = 'ACTIVE'").fetchone()["content"]
-    assert active["parameters"]["loan.max_amount"]["confidence"] == "VERIFIED" and active["parameters"]["tenure.max_months"]["value"] == 60  # nothing else changed
+    assert active["parameters"]["loan.min_amount"]["confidence"] == "VERIFIED" and active["parameters"]["tenure.max_months"]["value"] == 60  # nothing else changed
 
 
-def test_reports_are_reviewed_by_the_branch_manager_and_otherwise_immutable(api, mw):  # noqa: F811
+def test_reports_are_reviewed_by_the_branch_manager_and_otherwise_immutable(api, mw, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("app.policy_auto.apply_open", lambda conn: [])  # proposals left open, as before they applied themselves (0022)
     res = run(api)
     rid = next(s["report_id"] for s in res["sources"] if s["source"] == "rbi_notifications_13760")
     assert api.as_(AM).post(f"/policy/reports/{rid}/review", json={"note": "Read and filed in the compliance checklist"}).status_code == 403
@@ -229,7 +237,7 @@ def test_reports_are_reviewed_by_the_branch_manager_and_otherwise_immutable(api,
         mw["admin"].execute("UPDATE policy_change_reports SET classification = 'DOC_ONLY' WHERE id = %s", (rid,))
     with pytest.raises(Exception, match="kept"):
         mw["admin"].execute("DELETE FROM policy_change_reports WHERE id = %s", (rid,))
-    pid = api.get("/policy/proposals").json()["proposals"][0]["id"]
+    pid = api.get("/policy/proposals", params={"status": "OPEN"}).json()["proposals"][0]["id"]
     with pytest.raises(Exception, match="evidence is fixed"):
         mw["admin"].execute("UPDATE policy_change_proposals SET official_value = '{}' WHERE id = %s", (pid,))
     with pytest.raises(Exception, match="rule set has been activated"):
@@ -244,7 +252,7 @@ def test_the_health_view_shows_monitoring_queues_budgets_and_alerts(api, mw):  #
     assert h["monitor"]["stale"] is True and any("stale" in a for a in h["alerts"]) and "budgets_today" in h and "jobs" in h
     run(api)
     h = api.as_(BM).get("/system/health").json()
-    assert h["monitor"]["stale"] is False and h["monitor"]["last_run"]["actions_run_url"].startswith("https://github.com/") and h["policy"]["open_proposals"] >= 1
+    assert h["monitor"]["stale"] is False and h["monitor"]["last_run"]["actions_run_url"].startswith("https://github.com/") and h["policy"]["open_proposals"] == 0
 
 
 def test_feed_links_and_redirects_cannot_point_the_backend_elsewhere_and_errors_stay_private(api, mw):  # noqa: F811

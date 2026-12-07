@@ -9,7 +9,7 @@ import pytest
 from app import jobs, policy_kb
 from app.assessment import Summary
 from test_applications_api import PNG, ntb_ready, new_app, upload  # noqa: F401
-from test_documents_flow import FORM_PDF, SLIP_PDF, doc_row, run_all, world  # noqa: F401  (fixtures)
+from test_documents_flow import ETB_AADHAAR_PDF, ETB_PAN_PDF, doc_row, run_all, world  # noqa: F401  (fixtures)
 from test_enquiries_api import ETB_SALARIED, TODAY, api, counts, env  # noqa: F401  (fixtures)
 
 REC_OK, REC_REFER, REC_NO = "RECOMMENDED_FOR_APPROVAL", "REFER_FOR_FURTHER_REVIEW", "POTENTIALLY_INELIGIBLE"
@@ -76,6 +76,10 @@ class SummaryGemini:
 def aw(world, env):  # noqa: F811
     # credit profiles persist for the month per PAN (0018); tests vary the same PAN's bureau data, so each starts with none stored
     env["admin"].execute("TRUNCATE simulated_credit_profiles")
+    # the bank's own statement (0026) is the income evidence of a customer paid into this bank: six months of salary
+    env["admin"].execute("INSERT INTO bank_account_statements (customer_id, account_id, month, salary_credits, salary_credit_count, closing_balance) "
+                         "SELECT 'BOB-C0027', 'ACC-1', (date_trunc('month', %s::date) - n * interval '1 month')::date, 62000, 1, 84500 "
+                         "FROM generate_series(1, 6) n ON CONFLICT DO NOTHING", (TODAY,))
     lh, gem = CreditLakehouse(), SummaryGemini(world["gemini"])
     d = world["deps"]
     d.lakehouse, d.kb, d.today, d.gemini = lh, FakeKB(), lambda: TODAY, gem
@@ -84,15 +88,15 @@ def aw(world, env):  # noqa: F811
 
 def verified_etb(api, w):  # noqa: F811
     """BOB-C0027 (existing salaried customer) walked to DOCS_VERIFIED through the API; the attestation queues the assessment."""
-    aid = new_app(api, customer_id="BOB-C0027")
+    aid = new_app(api, customer_id="BOB-C0027", income_credited_here=True)  # salary paid in here: the bank statement is waived
     lo = api.as_("LOAN_OFFICER")
     assert lo.post(f"/applications/{aid}/intake/complete", json={"expected_version": 1}).status_code == 200
-    docs = [upload(lo, aid, "APPLICATION_FORM", "APPLICATION_FORM", data=FORM_PDF).json(), upload(lo, aid, "PHOTOGRAPH", "PHOTOGRAPH", data=PNG, name="p.png", mime="image/png").json(),
-            upload(lo, aid, "SALARY_SLIPS_3M", "SALARY_SLIP", data=SLIP_PDF).json()]
+    docs = [upload(lo, aid, "PAN_CARD", "PAN_CARD", data=ETB_PAN_PDF), upload(lo, aid, "ADDRESS_PROOF", "AADHAAR_MASKED", data=ETB_AADHAAR_PDF)]
+    assert [d.status_code for d in docs] == [201, 201], [d.text for d in docs]
     run_all(w)
-    assert lo.patch(f"/applications/{aid}/documents/{docs[0]['id']}/fields", json={"values": {"signed": "yes"}}).status_code == 200
-    for d in docs:
-        assert lo.post(f"/applications/{aid}/documents/{d['id']}/verify").status_code == 200
+    for d in docs:  # read cleanly and matching the applicant: verified by the AI (0030)
+        row = doc_row(w, d.json()["id"])
+        assert row["status"] == "VERIFIED" and row["auto_verified"], row["processing_note"]
     r = lo.post(f"/applications/{aid}/documents/attest", json={"expected_version": 2, "attestation": "I have checked every document against the originals shown."})
     assert r.status_code == 200 and r.json()["status"] == "DOCS_VERIFIED"
     return aid
@@ -153,13 +157,13 @@ def test_no_gemini_or_a_gemini_error_still_gives_an_assessment_with_the_template
     assert app_row(aw, aid)["status"] == "AI_ASSESSED" and out["summary"]["source"] == "TEMPLATE" and "unavailable" in out["summary"]["note"]
 
 
-def test_risky_bureau_data_gives_potentially_ineligible_with_the_demo_assumption_note(api, aw):  # noqa: F811
+def test_risky_bureau_data_gives_potentially_ineligible_with_the_reason(api, aw):  # noqa: F811
     aw["lakehouse"].records["BOB-C0027"] |= {"has_written_off": True}
     aid = verified_etb(api, aw)
     run_all(aw)
     v = api.get(f"/applications/{aid}/assessment").json()
     r08 = next(r for r in v["run"]["output"]["assessment"]["rules"] if r["id"] == "R08")
-    assert v["application"]["ai_recommendation"] == REC_NO and r08["status"] == "FAIL" and "demo assumption" in r08["message"]
+    assert v["application"]["ai_recommendation"] == REC_NO and r08["status"] == "FAIL" and "written-off" in r08["message"]
     assert "R08" in v["run"]["output"]["citations"]["by_rule"]
 
 

@@ -337,6 +337,9 @@ def run_application(d: Desk, c: dict, customers: dict, docs: dict) -> None:
                                  "email": cust["email"] or None, "pan": cust["pan"] or None, "employment_type": cust["employment_type"],
                                  "residency_status": cust["residency_status"], "declared_net_income": cust["declared_monthly_net"]}
         e = salary_here(d, who, d.call(who, "POST", "/enquiries", json=body))
+        for x in id_proof(docs[c["customer_id"]]):  # required before an enquiry becomes an application; carried into it
+            e = d.call(who, "PUT", f"/enquiries/{e['id']}/documents", headers={"Content-Type": MIME[x["file_name"].rsplit(".", 1)[1]]}, content=read_doc(x["file_name"]),
+                       params={"doc_type": x["doc_type"], "file_name": x["file_name"]})
         conv = d.call(who, "POST", f"/enquiries/{e['id']}/convert", json={"expected_version": e["version"], "confirm": True})
         c["app_id"] = conv["application_id"]
     aid = c["app_id"]
@@ -372,6 +375,12 @@ def run_application(d: Desk, c: dict, customers: dict, docs: dict) -> None:
         c["done"] = c["target"] == "AI_ASSESSED" or a["status"] in ("DOCS_PENDING", "DISCREPANCY", "DECLINED", "DISBURSED")
         return
     review_and_decide(d, c)
+
+
+def id_proof(rows: list[dict]) -> list[dict]:
+    """The customer's PAN card and masked Aadhaar (the first of each)."""
+    first = {x["doc_type"]: x for x in sorted(rows, key=lambda r: r["doc_id"], reverse=True)}
+    return [first[t] for t in ("PAN_CARD", "AADHAAR_MASKED") if t in first]
 
 
 def upload_and_verify(d: Desk, c: dict, a: dict, cust: dict, docs: dict) -> None:
@@ -541,6 +550,13 @@ def main() -> int:
     if a.upload_source:
         return upload_source()
     if a.daily:
+        from datetime import datetime
+
+        from backdate_demo import IST, bank_open
+
+        if not bank_open(datetime.now(IST).date()):
+            print("The bank is closed today (Sunday, 2nd or 4th Saturday, or a public holiday): no branch activity.")
+            return 0
         d = Desk(a.gemini_cap)
         customers, docs = load_inputs()
         daily(d, customers, docs, a.seed)

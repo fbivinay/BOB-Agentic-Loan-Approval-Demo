@@ -1,4 +1,4 @@
-# Daily branch activity for the demo (owner request): 4-5 new enquiries, 2-3 of them taken through intake, documents and the AI assessment
+# Daily branch activity for the demo (owner request; the script does nothing on Sundays and 2nd/4th Saturdays, when the bank is closed): 4-5 new enquiries, 2-3 of them taken through intake, documents and the AI assessment
 # to forwarded; yesterday's forwarded files decided by a manager (now and then one referred to the Branch Manager for a terms change); and
 # sanctioned files disbursed. It runs scripts/seed_demo.py --daily: the real application code, signed in as the three demo staff, with every
 # rule (four-eyes, maker-checker, human decisions) applying as at the desk. Synthetic people and documents only.

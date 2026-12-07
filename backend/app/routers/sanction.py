@@ -56,7 +56,7 @@ def sanction_pack(app_id: UUID, staff: Staff = Depends(require_permission("appli
                        (app_id,)).fetchone()
     email = conn.execute("SELECT * FROM email_outbox WHERE application_id = %s AND kind = 'APPROVAL'", (app_id,)).fetchone()
     return {"status": a["status"], "version": a["version"],
-            "state": "ISSUED" if len(docs) == 3 else "PENDING" if job and job["status"] in ("QUEUED", "RUNNING") else "FAILED" if job and job["status"] == "FAILED"
+            "state": "ISSUED" if {"SANCTION_LETTER", "KFS", "EMI_SCHEDULE"} <= {d["kind"] for d in docs} else "PENDING" if job and job["status"] in ("QUEUED", "RUNNING") else "FAILED" if job and job["status"] == "FAILED"
             else "NOT_APPLICABLE",
             "job": dict(job) if job else None,
             "documents": [{"id": str(d["id"]), "kind": d["kind"], "sha256": d["sha256"], "created_at": d["created_at"].isoformat(),

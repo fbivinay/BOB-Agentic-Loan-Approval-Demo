@@ -21,6 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 NO_BQ = "--no-bq" in sys.argv
 sys.path.insert(0, str(ROOT / "backend"))
 from app.db import connect  # noqa: E402
+from backdate_demo import last_open  # noqa: E402
 
 OUT = ROOT / "data" / "out"
 FINDINGS: list[tuple[str, int, list]] = []
@@ -170,8 +171,10 @@ for p in kyc:
     if p["source"] == "ACCOUNT_OPENING":
         if p["kyc_status"] != c["kyc_status"]:
             bad.append((cid, p["source"], "kyc_status", p["kyc_status"], c["kyc_status"]))
-        if not same(fmt(p["verified_on"]), c["kyc_last_verified_on"]):
-            bad.append((cid, p["source"], "verified_on", fmt(p["verified_on"]), c["kyc_last_verified_on"]))
+        # the app shows a working day: a dataset date on which the bank was closed is the working day before it
+        verified = c["kyc_last_verified_on"] and fmt(last_open(date.fromisoformat(str(c["kyc_last_verified_on"]))))
+        if not same(fmt(p["verified_on"]), verified):
+            bad.append((cid, p["source"], "verified_on", fmt(p["verified_on"]), verified))
 report(f"4. KYC records vs the person's record ({len(kyc)} records)", bad, show=40)
 report("4b. KYC records whose PAN is not any synthetic person's PAN", orphan)
 etb = [c for c in customers.values() if c["bank_relationship"] == "ETB"]

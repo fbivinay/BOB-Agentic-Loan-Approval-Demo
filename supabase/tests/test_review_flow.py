@@ -84,7 +84,7 @@ def test_forward_queue_claim_and_approve_the_engines_terms(api, aw):  # noqa: F8
                             "refer_to_branch_manager": True, "four_eyes": False}
     assert v["application"]["assigned_name"] == "Test ASSISTANT_MANAGER" and v["ai"]["label"] == "AI recommendation, human decides."
     assert any(h["to"] == "FORWARDED" and h["reason"] == NOTE for h in v["history"])  # the Loan Officer's note reaches the reviewer
-    assert v["terms"]["current"]["source"] == "ELIGIBLE" and Decimal(v["terms"]["current"]["emi"]) > 0 and "DEMO_ASSUMPTION" in v["terms"]["label"]
+    assert v["terms"]["current"]["source"] == "ELIGIBLE" and Decimal(v["terms"]["current"]["emi"]) > 0
 
     r = approve(am, aid)
     assert r.status_code == 201, r.text

@@ -4,6 +4,7 @@ import json
 import uuid
 from datetime import date
 from decimal import Decimal
+from unittest import mock
 
 import psycopg
 import pytest
@@ -17,6 +18,7 @@ from app.db import get_conn
 from app.lakehouse import get_lakehouse
 from app.main import app
 from app.policy import ruleset
+from app.storage import get_storage
 
 TODAY = date(2026, 11, 26)
 ETB_SALARIED = {
@@ -32,8 +34,8 @@ ETB_SALARIED = {
 ETB_SELF = ETB_SALARIED | {"customer_id": "BOB-C0118", "full_name": "Suresh Patel", "mobile": "9712345680", "pan": "SYNP0934442Q", "kyc_status": "EXPIRED",
                            "employment_type": "SELF_EMPLOYED_BUSINESS", "has_bob_salary_account": False, "avg_salary_credit_6m": Decimal("0"), "salary_credit_months_6m": 0,
                            "avg_business_receipts_6m": Decimal("71000.00"), "business_receipt_months_6m": 6, "bob_emi_total": Decimal("0"), "declared_net_income": Decimal("70000.00")}
-NTB = {"full_name": "Rahul Menon", "date_of_birth": "1994-08-21", "gender": "M", "mobile": "9567012345", "email": "rahul.menon@example.invalid",
-       "employment_type": "SALARIED_PRIVATE", "declared_net_income": "55000"}
+NTB = {"full_name": "Rahul Menon", "date_of_birth": "1994-08-21", "gender": "M", "mobile": "9567012345", "email": "rahul.menon@example.invalid", "pan": "ABCPM1234Q",
+       "employment_type": "SALARIED_PRIVATE"}
 
 
 class FakeLakehouse:
@@ -95,9 +97,25 @@ def api(env):
     app.dependency_overrides.clear()
 
 
+@pytest.fixture
+def files(api):
+    """Somewhere for uploads to go."""
+    app.dependency_overrides[get_storage] = lambda: mock.Mock()
+
+
 def create(api, **body):
     base = {"declared_credit_history": "ESTABLISHED", "requested_amount": "400000", "requested_tenure_months": 36}
     return api.post("/enquiries", json=base | body)
+
+
+def id_proof(c, e):
+    """Uploads the PAN card and masked Aadhaar to the enquiry, which conversion needs. Returns the enquiry."""
+    for doc_type in ("PAN_CARD", "AADHAAR_MASKED"):
+        r = c.put(f"/enquiries/{e['id']}/documents", params={"doc_type": doc_type, "file_name": f"{doc_type}.pdf"},
+                  content=b"%PDF-1.4\n" + doc_type.encode() + b"\n%%EOF\n", headers={"Content-Type": "application/pdf"})
+        assert r.status_code in (200, 201), r.text
+        e = r.json()
+    return e
 
 
 def counts(env) -> dict:
@@ -116,15 +134,15 @@ def test_customer_search_is_for_staff_who_take_enquiries(api):
 # ---------------------------------------------------------------- create
 def test_existing_customer_enquiry_is_prefilled_from_bank_records_with_waivers(api, env):
     before = counts(env)
-    r = create(api.as_("LOAN_OFFICER"), customer_id="BOB-C0027", documents_available=["APPLICATION_FORM"])
+    r = create(api.as_("LOAN_OFFICER"), customer_id="BOB-C0027", income_credited_here=True, documents_available=["PAN_CARD"])
     assert r.status_code == 201, r.text
     e = r.json()
     assert e["status"] == "DRAFT" and e["reference"].startswith("ENQ-") and e["version"] == 1
     assert e["applicant"] == {"customer_id": "BOB-C0027", "relationship": "ETB", "full_name": "Kavya Sharma", "mobile": "9845012376", "employment_type": "SALARIED_PRIVATE"}
     ind = e["indicative"]
     assert "not a loan offer" in ind["disclaimer"].lower() and ind["rate_range_percent"] == ["10.50", "13.00"] and ind["existing_emis"] == "5400"
-    assert {d["code"] for d in e["documents"]["waived"]} == {"PAN_CARD", "ADDRESS_PROOF", "BANK_STATEMENT_6M"}
-    assert {d["code"] for d in e["documents"]["missing"]} == {"PHOTOGRAPH", "SALARY_SLIPS_3M"}
+    assert {d["code"] for d in e["documents"]["waived"]} == {"BANK_STATEMENT_6M"}
+    assert {d["code"] for d in e["documents"]["missing"]} == {"ADDRESS_PROOF"}
     assert counts(env) == before  # a draft starts nothing: no application, agent run, job, decision or document
     a = env["admin"].execute("SELECT * FROM audit_events WHERE event_type = 'ENQUIRY_INSERT' AND entity_id = %s", (e["id"],)).fetchone()
     assert (a["actor_type"], str(a["actor_id"]), a["actor_role"]) == ("STAFF", str(env["LOAN_OFFICER"].user_id), "LOAN_OFFICER")
@@ -143,8 +161,8 @@ def test_new_to_bank_enquiry_registers_the_person_and_carries_the_premium(api, e
     assert r.status_code == 201, r.text
     e = r.json()
     assert e["applicant"]["relationship"] == "NTB" and e["applicant"]["customer_id"] is None
-    assert e["indicative"]["rate_range_percent"] == ["13.00", "13.00"]  # mid band for no history, plus the new-to-bank premium
-    assert {"PAN_CARD", "ADDRESS_PROOF", "BANK_STATEMENT_6M"} <= {d["code"] for d in e["documents"]["required"]}
+    assert e["indicative"]["rate_range_percent"] == ["11.50", "14.00"]  # an existing customer's 10.50 to 13.00, plus the new-to-bank premium
+    assert {"PAN_CARD", "ADDRESS_PROOF"} <= {d["code"] for d in e["documents"]["required"]} and e["documents"]["waived"] == []
 
 
 @pytest.mark.parametrize("body,code", [
@@ -155,7 +173,8 @@ def test_new_to_bank_enquiry_registers_the_person_and_carries_the_premium(api, e
     ({"applicant": NTB | {"pan": "ABCD1234F"}}, 422),        # not in the PAN format (real PANs are accepted, 0018)
     ({"applicant": NTB | {"mobile": "12345"}}, 422),
     ({"applicant": NTB | {"date_of_birth": "2030-01-01"}}, 422),
-    ({"applicant": NTB | {"declared_net_income": "-5"}}, 422),
+    ({"customer_id": "BOB-C0027", "income_credited_here": True, "declared_net_income": "-5"}, 422),
+    ({"customer_id": "BOB-C0027", "declared_net_income": "62000"}, 422),
     ({"customer_id": "BOB-C0027", "documents_available": ["MADE_UP"]}, 422),
     ({"customer_id": "BOB-C0027", "requested_amount": "0"}, 422),
     ({"customer_id": "BOB-C0027", "requested_tenure_months": 0}, 422),
@@ -165,12 +184,12 @@ def test_bad_input_is_rejected(api, body, code):
 
 
 @pytest.mark.parametrize("role", ["ASSISTANT_MANAGER", "BRANCH_MANAGER"])
-def test_managers_can_also_create_and_convert_enquiries(api, role):
+def test_managers_can_also_create_and_convert_enquiries(api, files, role):
     """Migration 0015: every role can take a customer from enquiry to application."""
     c = api.as_(role)
     e = create(c, customer_id="BOB-C0027")
     assert e.status_code == 201
-    e = e.json()
+    e = id_proof(c, e.json())
     assert c.get(f"/enquiries/{e['id']}").status_code == 200 and c.get("/enquiries").status_code == 200
     assert c.post(f"/enquiries/{e['id']}/convert", json={"expected_version": e["version"], "confirm": True}).status_code == 201
 
@@ -183,24 +202,28 @@ def test_draft_is_saved_found_again_and_updated_with_version_checks(api):
     assert e["id"] in [x["id"] for x in api.get("/enquiries", params={"q": "9845012376", "status": "DRAFT"}).json()["enquiries"]]
     # exact totals per status for the same search, whatever the status filter (figures never say "50+")
     assert api.get("/enquiries", params={"status": "CLOSED"}).json()["counts"].get("DRAFT", 0) >= 1
-    u = api.patch(f"/enquiries/{e['id']}", json={"expected_version": 1, "requested_amount": "250000", "documents_available": ["PHOTOGRAPH", "SALARY_SLIPS_3M"]})
+    u = api.patch(f"/enquiries/{e['id']}", json={"expected_version": 1, "requested_amount": "250000", "documents_available": ["PAN_CARD", "SALARY_SLIPS_3M", "BANK_STATEMENT_6M"]})
     assert u.status_code == 200 and u.json()["version"] == 2 and u.json()["requested_amount"] == "250000.00"
-    assert {d["code"] for d in u.json()["documents"]["missing"]} == {"APPLICATION_FORM"}
+    assert {d["code"] for d in u.json()["documents"]["missing"]} == {"ADDRESS_PROOF"}
     assert api.patch(f"/enquiries/{e['id']}", json={"expected_version": 1, "requested_amount": "999999"}).status_code == 409  # stale screen
 
 
 # ---------------------------------------------------------------- convert and close
-def test_conversion_is_explicit_atomic_and_starts_only_intake(api, env):
+def test_conversion_needs_the_id_proof_is_explicit_atomic_and_starts_only_intake(api, env, files):
     e = create(api.as_("LOAN_OFFICER"), customer_id="BOB-C0027").json()
     assert api.post(f"/enquiries/{e['id']}/convert", json={"expected_version": 1, "confirm": False}).status_code == 422
     assert api.post(f"/enquiries/{e['id']}/convert", json={"expected_version": 0, "confirm": True}).status_code == 409
-    before = counts(env)
     r = api.post(f"/enquiries/{e['id']}/convert", json={"expected_version": 1, "confirm": True})
+    assert r.status_code == 409 and "ID proof" in r.json()["detail"]
+    e = id_proof(api, e)
+    before = counts(env)
+    r = api.post(f"/enquiries/{e['id']}/convert", json={"expected_version": e["version"], "confirm": True})
     assert r.status_code == 201, r.text
     app_ = r.json()
     assert app_["status"] == "INTAKE" and app_["reference"].startswith("APP-")
     after = counts(env)
-    assert after["applications"] == before["applications"] + 1 and {k: v for k, v in after.items() if k != "applications"} == {k: v for k, v in before.items() if k != "applications"}
+    assert after["applications"] == before["applications"] + 1 and after["documents"] == before["documents"] + 2  # the ID proof is carried over
+    assert {k: after[k] for k in ("agent_runs", "decisions", "discrepancies")} == {k: before[k] for k in ("agent_runs", "decisions", "discrepancies")}
     terms = env["admin"].execute("SELECT kind, amount, rate_bp, tenure_months FROM application_terms WHERE application_id = %s", (app_["application_id"],)).fetchall()
     assert terms == [{"kind": "REQUESTED", "amount": Decimal("400000.00"), "rate_bp": 1300, "tenure_months": 36}]
     got = api.get(f"/enquiries/{e['id']}").json()
@@ -239,17 +262,18 @@ def test_the_production_connection_commits_writes_made_after_a_read(env, monkeyp
     assert env["admin"].execute("SELECT count(*) AS n FROM applicants WHERE id = %s", (aid,)).fetchone()["n"] == 1
 
 
-def test_a_new_or_changed_draft_never_alters_an_in_flight_application_or_the_shared_applicant(api, env):
+def test_a_new_or_changed_draft_never_alters_an_in_flight_application_or_the_shared_applicant(api, env, files):
     lo = api.as_("LOAN_OFFICER")
-    first = create(lo, customer_id="BOB-C0027", declared_net_income="62000", other_lender_emi="3000", declared_credit_history="ESTABLISHED").json()
-    conv = lo.post(f"/enquiries/{first['id']}/convert", json={"expected_version": 1, "confirm": True}).json()
+    first = create(lo, customer_id="BOB-C0027", income_credited_here=True, declared_net_income="62000").json()
+    first = id_proof(lo, first)
+    conv = lo.post(f"/enquiries/{first['id']}/convert", json={"expected_version": first["version"], "confirm": True}).json()
     q = "SELECT declared_monthly_net, existing_monthly_emi, declared_credit_history FROM applications WHERE id = %s"
     frozen = env["admin"].execute(q, (conv["application_id"],)).fetchone()
-    assert frozen == {"declared_monthly_net": Decimal("62000.00"), "existing_monthly_emi": Decimal("3000.00"), "declared_credit_history": "ESTABLISHED"}
+    assert frozen == {"declared_monthly_net": Decimal("62000.00"), "existing_monthly_emi": Decimal("0.00"), "declared_credit_history": "UNKNOWN"}  # EMIs and history come from the credit check
     applicant_before = env["admin"].execute("SELECT * FROM applicants WHERE customer_id = 'BOB-C0027'").fetchone()
     # a second draft for the same customer with different figures, then an edit
-    second = create(lo, customer_id="BOB-C0027", declared_net_income="90000", other_lender_emi="0", declared_credit_history="NONE").json()
-    lo.patch(f"/enquiries/{second['id']}", json={"expected_version": 1, "declared_net_income": "120000", "other_lender_emi": "1"})
+    second = create(lo, customer_id="BOB-C0027", income_credited_here=True, declared_net_income="90000").json()
+    lo.patch(f"/enquiries/{second['id']}", json={"expected_version": 1, "declared_net_income": "120000"})
     assert env["admin"].execute(q, (conv["application_id"],)).fetchone() == frozen
     assert env["admin"].execute("SELECT * FROM applicants WHERE customer_id = 'BOB-C0027'").fetchone() == applicant_before
     with pytest.raises(psycopg.Error, match="frozen"):
