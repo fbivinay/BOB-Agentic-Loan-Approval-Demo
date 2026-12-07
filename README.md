@@ -1,142 +1,84 @@
-# Baroda Lending Desk: Agentic AI Loan Approval Demo
+# Baroda Lending Desk
 
-A presales demonstration of how AI agents can speed up Personal Loan application and assessment while a human keeps the final decision. It is a demo only: all data is synthetic, interest rates and limits are illustrative `DEMO_ASSUMPTION` values, and nothing here is a loan offer or Bank of Baroda's actual policy.
+A demo of how a bank branch could approve personal loans faster with AI.
+Staff upload a customer's documents, AI agents read and check them against the bank's rules, and a manager makes the final decision.
 
-**Product:** Standard Baroda Personal Loan. **Roles:** Loan Officer, Assistant Manager, Branch Manager (demo permissions). All three can take a customer from enquiry to a forwarded application; only an Assistant Manager or Branch Manager decides, and never on a file they processed (four-eyes). Once a loan is approved and sanctioned, any of the three records the customer's acceptance, completes the checklist and releases the money. An Assistant Manager can refer a file to the Branch Manager for a change of terms. **AI recommends; a person decides.**
+**Try it:** https://baroda-lending-desk.vercel.app
 
-**KYC and credit:** existing customers' verified KYC (with SAMPLE / DEMO account-opening documents) is reused, not asked for again; an out-of-date KYC is refreshed from the verified loan documents, and a new-to-bank customer's KYC record is created from them, with every version kept. Credit data is a DEMO / SIMULATED profile per PAN, fixed for the calendar month. Real documents can be uploaded for testing (real PAN format accepted, Aadhaar only masked).
+> The free server sleeps when nobody uses it. The first sign-in can take up to a minute while it wakes up.
 
-**Cost:** the project runs entirely on free tiers (no billing enabled anywhere).
+---
 
-**Live demo:** https://baroda-lending-desk.vercel.app (one-click demo roles on the sign-in page; the free backend can take about a minute to wake).
+## 1. Sign in with a demo role
 
-## Layout
+Pick one of the three roles on the sign-in page. One click, no username or password needed.
 
-```
-frontend/   Vite, React, TypeScript, Tailwind (desktop and laptop only)
-backend/    FastAPI
-scripts/    connectivity and billing checks
-docs/       plan, dataset schema, notes
-supabase/   migrations
-data/       synthetic data generator (later phase)
-```
-
-## Local setup
-
-```bash
-cp .env.example .env            # then fill in your own keys; .env is gitignored
-
-# backend
-cd backend
-python -m venv .venv
-.venv/Scripts/python -m pip install -r requirements.txt     # Windows; use .venv/bin/python elsewhere
-.venv/Scripts/python -m pytest
-.venv/Scripts/python -m uvicorn app.main:app --reload       # http://localhost:8000/health
-
-# frontend
-cd ../frontend
-cp .env.example .env.local      # VITE_API_URL, VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY, VITE_DEMO_PASSWORD; never committed
-npm install
-npm test                        # unit tests (node --test)
-npm run dev                     # http://localhost:3000 (the backend's default FRONTEND_ORIGIN)
-```
-
-Connectivity and billing checks (nothing is purchased or enabled):
-
-```bash
-backend/.venv/Scripts/python scripts/check_connectivity.py
-backend/.venv/Scripts/python scripts/check_connectivity.py --billing-canary   # needs `gcloud auth login`
-```
-
-## Synthetic dataset
-
-```bash
-backend/.venv/Scripts/python data/generate.py          # writes data/out (gitignored): canonical CSVs + manifest.json
-backend/.venv/Scripts/python data/validate.py          # 105 validation checks
-backend/.venv/Scripts/python -m pytest data/tests -q   # reproducibility, validation and negative tests
-```
-
-The 1,000 synthetic customers are coastal Karnataka people (mostly Tulu surnames, some Konkani) at Mangaluru, Udupi, coastal and Bengaluru branches; `data/customers_1000.csv` lists them all. All identifiers are synthetic (customer IDs `BOB-C0001`…, PANs `SYNP#######X`, Aadhaar last 4 digits only, emails `@example.invalid`). Ground-truth tables are kept in a separate BigQuery dataset that the application identities cannot read (`scripts/setup_bq_access.py`, `scripts/test_truth_isolation.py`).
-
-Load into BigQuery (free sandbox, load jobs) and verify:
-
-```bash
-backend/.venv/Scripts/python scripts/load_bigquery.py
-backend/.venv/Scripts/python scripts/validate_bigquery.py
-```
-
-Build and verify the curated and gold layers:
-
-```bash
-backend/.venv/Scripts/python scripts/build_layers.py
-backend/.venv/Scripts/python scripts/validate_layers.py
-```
-
-Operational database (Supabase Postgres): migrations, tests and seeding
-
-```bash
-backend/.venv/Scripts/python -m pytest supabase/tests backend/tests -q    # needs Docker running; starts a throwaway Postgres
-backend/.venv/Scripts/python scripts/apply_migrations.py                   # needs SUPABASE_DB_URL in .env
-DEMO_STAFF_PASSWORD='...' backend/.venv/Scripts/python scripts/seed_staff.py
-```
-
-Policy engine (standard Baroda Personal Loan, demo parameters) and the Gate B review sheet:
-
-```bash
-cd backend && .venv/Scripts/python -m pytest tests -q     # includes the engine run over all 1,000 synthetic customers
-backend/.venv/Scripts/python scripts/generate_parameter_sheet.py
-```
-
-Run the API locally and check the enquiry flow against the live services (needs an active rule set):
-
-```bash
-cd backend && .venv/Scripts/python -m uvicorn app.main:app --reload     # http://localhost:8000/docs
-backend/.venv/Scripts/python scripts/activate_rule_set.py --approver branch.manager@demo.example.com --reason "..."   # a human approval
-backend/.venv/Scripts/python scripts/live_check_enquiry.py
-backend/.venv/Scripts/python scripts/setup_storage.py        # private bucket for uploaded documents (once)
-backend/.venv/Scripts/python scripts/live_check_intake.py
-backend/.venv/Scripts/python scripts/setup_ocr_tables.py       # lh_raw tables for page text and AI output (once)
-backend/.venv/Scripts/python scripts/load_prepared_demo_text.py   # PREPARED_DEMO_TEXT for degraded demo documents (owner)
-backend/.venv/Scripts/python scripts/live_check_documents.py
-backend/.venv/Scripts/python scripts/ingest_policy_sources.py   # policy knowledge base: official sources into BigQuery (owner)
-backend/.venv/Scripts/python scripts/live_check_assessment.py    # dry run of the assessment graph, one customer per segment (writes nothing)
-backend/.venv/Scripts/python scripts/live_check_review.py        # review and decision endpoints and guards (changes nothing)
-backend/.venv/Scripts/python scripts/live_check_sanction.py      # sanction pack, private storage and one Resend test email (changes no application)
-backend/.venv/Scripts/python scripts/live_check_disbursement.py  # simulated disbursement guards (rolled back) and one confirmation email
-backend/.venv/Scripts/python scripts/setup_policy_monitor.py     # policy facts table, knowledge-base views, app-identity grants (once)
-backend/.venv/Scripts/python scripts/run_policy_monitor.py       # one policy monitor run, as the deployed backend runs it for GitHub Actions
-backend/.venv/Scripts/python scripts/setup_analytics.py          # lh_raw.events, KPI views, app-identity grant (once)
-backend/.venv/Scripts/python scripts/live_check_analytics.py     # flush the analytics outbox to BigQuery and read the KPIs
-backend/.venv/Scripts/python scripts/reset_demo.py --dry-run     # what a demo-data reset would clear (then --confirm <project-ref>)
-backend/.venv/Scripts/python scripts/make_samples.py --monitor   # regenerate docs/samples
-```
-
-Demo data (owner tools, synthetic only):
-
-```bash
-backend/.venv/Scripts/python scripts/seed_kyc.py                  # account-opening KYC records and SAMPLE / DEMO PDFs for the existing customers
-backend/.venv/Scripts/python scripts/seed_demo.py --plan          # ~100 enquiries / 60 applications driven through the real app (then: --workers 5)
-backend/.venv/Scripts/python scripts/backdate_demo.py --days 24 --dry-run   # spread the seeded history over past days (then --confirm <project-ref>)
-backend/.venv/Scripts/python scripts/backdate_demo.py --working-days --dry-run   # move activity off Sundays and 2nd/4th Saturdays (then --confirm <project-ref>)
-backend/.venv/Scripts/python scripts/seed_demo.py --upload-source # once: documents for the daily job (.github/workflows/demo-daily.yml)
-```
-
-## Secrets
-
-Keys live only in a local `.env` or in the host's secret settings. Never commit credentials, API keys, service-account files, customer data or generated datasets.
-
-## Documentation
-
-| Document | What it covers |
+| Role | What they do |
 |---|---|
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System context, lifecycle swimlane, document and assessment graphs, the policy monitor |
-| [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md) | User stories, permissions matrix, status model, non-functional requirements |
-| [docs/DATA_MODEL.md](docs/DATA_MODEL.md) | Operational ERD and database guards, lakehouse layer map |
-| [docs/RESPONSIBLE_AI.md](docs/RESPONSIBLE_AI.md) | What the AI may and may not do, human oversight, data handling, known limits |
-| [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md) | One walkthrough per role and the 5-minute recording plan |
-| [docs/RESEARCH_NOTE.md](docs/RESEARCH_NOTE.md) | Research note: problem, RBI rules, Bank of Baroda's figures against the demo's, approach, recommendations |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Free-tier deployment (Render, GitHub Actions, Resend webhook), demo reset, before going public |
-| [docs/GATE_B_PARAMETER_SHEET.md](docs/GATE_B_PARAMETER_SHEET.md) | Every demo parameter with its confidence label |
-| [docs/samples/](docs/samples/) | Sample sanction letter, KFS, EMI schedule, both emails, and a policy monitor run (`scripts/make_samples.py`) |
-| [docs/PLAN.md](docs/PLAN.md) | The full plan and what each phase delivered |
+| **Loan Officer** | Meets the customer, uploads documents, prepares the file |
+| **Assistant Manager** | Reviews the file, approves or declines, or sends it to the Branch Manager |
+| **Branch Manager** | Does the same, and can also change the loan terms |
 
+![Sign in](docs/readme/1-sign-in.gif)
+
+## 2. Use the test data
+
+The [`test data`](test%20data) folder has ready-made customers with their documents (PAN, masked Aadhaar, salary slips, bank statement).
+
+- **Existing customers** already bank with Bank of Baroda. **New customers** do not.
+- Each customer comes twice: **proper documents**, and **documents with a problem** (for example a misspelt name or a wrong date of birth) so you can see the AI catch it.
+- Every customer folder has a short README: the customer ID to search, the loan to ask for, and which file goes where.
+
+Good first customer: `Existing customers / With CIBIL / 1 Salaried private / Proper documents - Deepa Salian BOB-C0002`.
+
+## 3. Raise an enquiry (Loan Officer)
+
+**Enquiries → New enquiry.** Search the customer ID, enter the loan amount, press **Check CIBIL score**, upload the documents and press **Save draft and check**.
+The AI reads every document and shows how much the customer can borrow, at what rate and EMI.
+
+![Raise an enquiry](docs/readme/2-enquiry.gif)
+
+## 4. Convert it to an application and forward it (Loan Officer)
+
+**Convert to application → Complete intake.** On **Documents**, press **Attest documents complete**. The AI then assesses the file and gives its recommendation.
+On **Decision**, press **Forward for review**. The file now waits for a manager.
+
+![Convert and forward](docs/readme/3-application.gif)
+
+## 5. Review it (Assistant Manager)
+
+Sign in as **Assistant Manager**, open the application and press **Claim**. Now you can **approve**, **decline**, or, if the terms need changing, **Forward to Branch Manager** with a note.
+
+![Assistant Manager](docs/readme/4-assistant-manager.gif)
+
+## 6. Decide it (Branch Manager)
+
+Sign in as **Branch Manager**, open the file and **Claim** it. You can adjust the terms, refer it back, decline, or approve. Here the manager approves the smaller loan the AI recommended.
+After approval the **sanction letter** is created and emailed (to a test inbox), and the file moves on to disbursement.
+
+![Branch Manager](docs/readme/5-branch-manager.gif)
+
+> **Four eyes:** whoever prepared a file can never approve it. The AI only recommends; a person always decides.
+
+## 7. Pages anyone can read
+
+The links under the sign-in form open without signing in.
+
+| Page | What it shows |
+|---|---|
+| **Approach** | The data story: what data we have, where it is stored, how it is cleaned, and how the agents use it |
+| **Architecture** | The tech stack, step by step, and who may do what |
+| **Bank Policy** | The RBI and Bank of Baroda pages the rules come from, and the rule changes found so far |
+| **About** | The project in one page |
+| **FAQ** | 15 short answers to common questions |
+| **Contact** | How to reach the author |
+
+![Public pages](docs/readme/6-public-pages.gif)
+
+---
+
+## Good to know
+
+- **Demo only.** All 1,000 customers (600 existing, 400 new to the bank) and their documents are made up. Rates and limits are examples, not Bank of Baroda's policy.
+- **Shared.** Everyone uses the same demo, so you may see other visitors' files.
+- **Zero cost.** Everything runs on free services: Vercel, Render, Supabase, Google BigQuery, Gemini, Resend and GitHub Actions.
