@@ -184,6 +184,19 @@ def test_an_income_mismatch_uses_the_lower_income_and_blocks_conversion_until_pa
     assert go().status_code == 201
 
 
+def test_a_name_date_of_birth_or_pan_problem_blocks_conversion_until_passed(api, env, files):
+    lo = api.as_("LOAN_OFFICER")
+    e = id_proof(lo, create(lo, customer_id="BOB-C0027").json())
+    env["admin"].execute("UPDATE enquiry_documents SET reading = %s::jsonb WHERE enquiry_id = %s AND doc_type = 'PAN_CARD'",
+                         (json.dumps({"kind": "PAN card", "problems": ["PAN on the document is SYNP0000001A, the customer's is SYNP0213813F"]}), e["id"]))
+    go = lambda: lo.post(f"/enquiries/{e['id']}/convert", json={"expected_version": e["version"], "confirm": True})  # noqa: E731
+    r = go()
+    assert r.status_code == 409 and "PAN on the document" in r.json()["detail"]
+    doc = lo.get(f"/enquiries/{e['id']}").json()["problem_items"][0]["doc_id"]
+    r = lo.post(f"/enquiries/{e['id']}/problems/pass", json={"doc_id": doc, "note": "Checked against the original card."})
+    assert r.status_code == 200 and r.json()["problem_items"] == [] and go().status_code == 201
+
+
 def test_new_to_bank_enquiry_registers_the_person_and_carries_the_premium(api, env):
     r = create(api.as_("LOAN_OFFICER"), applicant=NTB, declared_credit_history="NONE", other_lender_emi="0")
     assert r.status_code == 201, r.text

@@ -727,9 +727,9 @@ def convert_enquiry(enquiry_id: UUID, body: Convert, background: BackgroundTasks
         missing = income_proof.missing_id(full["income_documents"], full["employment_type"])
         if missing:
             raise HTTPException(409, f"Upload the required documents first: {' and '.join(missing)}.")
-        unchecked = [p["text"] for p in income_proof.problem_items(full["income_documents"])[0] if p["doc_id"] is None]
+        unchecked = [p["text"] for p in income_proof.problem_items(full["income_documents"])[0]]  # name, date of birth, PAN or income
         if unchecked:
-            raise HTTPException(409, f"Check the income proof and choose Verify and pass first. {'. '.join(unchecked)}.")
+            raise HTTPException(409, f"Check each problem and choose Verify and pass first. {'. '.join(unchecked)}.")
         ind = row["indicative"]
         rate_bp = int(round(Decimal(ind["rate_range_percent"][1]) * 100))  # requested at the top of the indicative range, confirmed at assessment
         inp = ind["inputs"]  # the draft's declared figures are frozen onto the application
