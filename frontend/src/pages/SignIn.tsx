@@ -17,7 +17,7 @@ const FEATURES = [
 export const PUBLIC_LINKS = [
   { to: '/approach', label: 'Approach' },
   { to: '/architecture', label: 'Architecture' },
-  { to: '/policy', label: 'Policy' },
+  { to: '/policy', label: 'Bank Policy' },
   { to: '/about', label: 'About' },
   { to: '/faq', label: 'FAQ' },
   { to: '/contact', label: 'Contact' },
@@ -159,7 +159,7 @@ export function SignIn() {
                   type="button"
                   disabled={busy !== null}
                   onClick={() => void submit(r.role, r.email, DEMO_PASSWORD)}
-                  className="flex items-center gap-3 rounded-lg border border-border px-3 py-2.5 text-left transition-colors hover:border-brand/50 hover:bg-brand-tint disabled:opacity-60"
+                  className="flex items-center gap-3 rounded-lg border-[1.5px] border-zinc-500 px-3 py-2.5 text-left transition-colors hover:border-brand hover:bg-brand-tint disabled:opacity-60"
                 >
                   <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand-tint text-brand">
                     {busy === r.role ? <Loader2 className="size-4 animate-spin" /> : <UserRound className="size-4" />}
@@ -178,13 +178,13 @@ export function SignIn() {
             <form className="space-y-4" onSubmit={onSubmit} noValidate>
               <div className="space-y-1.5">
                 <Label htmlFor="username">Username</Label>
-                <Input id="username" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false}
+                <Input id="username" className="border-[1.5px] border-zinc-500" type="text" autoComplete="username" autoCapitalize="none" spellCheck={false}
                   disabled={busy !== null} value={email}
                   onChange={(e) => setEmail(e.target.value)} />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="password">Password</Label>
-                <PasswordInput ref={passwordRef} id="password" autoComplete="current-password" disabled={busy !== null} value={password}
+                <PasswordInput ref={passwordRef} id="password" className="border-[1.5px] border-zinc-500" autoComplete="current-password" disabled={busy !== null} value={password}
                   onChange={(e) => setPassword(e.target.value)} onKeyDown={onPasswordKey} onKeyUp={onPasswordKey} onBlur={() => setCapsLock(false)} />
                 {capsLock && <p className="text-xs text-watch">Caps Lock is on.</p>}
               </div>

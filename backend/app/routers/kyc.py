@@ -4,6 +4,7 @@
   GET  /kyc/{id}                               one record: details, documents (current and superseded), version history, this month's credit profile
   GET  /kyc/{id}/documents/{doc_id}/url        a 60-second signed link to view or download one document (recorded in the audit trail)
   PUT  /kyc/{id}/documents                     staff add an updated KYC document (raw body: PDF, PNG or JPEG); the previous version is superseded
+  PUT  /kyc/{id}/read-id                       read a new PAN card or masked Aadhaar with the AI and return what it shows (nothing is saved)
   POST /kyc/{id}/update                        staff record changed KYC details with a reason: a new version, verified today
   POST /credit-profile                         this month's DEMO / SIMULATED credit profile for a PAN, created on first use and the same afterwards
 """
@@ -17,7 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 
-from app import credit_profile, kyc
+from app import credit_profile, docproc, income_proof, jobs, kyc
 from app.auth import Staff, require_permission
 from app.db import get_conn, staff_tx
 from app.lakehouse import get_lakehouse
@@ -116,6 +117,7 @@ async def add_document(profile_id: UUID, request: Request, doc_type: Literal["PA
     mime, ext = kind
 
     def save():
+        refuse_full_aadhaar(bytes(data), mime)
         p = _load(conn, profile_id)
         path = f"{p['id']}/{uuid4()}.{ext}"
         with staff_tx(conn, staff.user_id, staff.role):
@@ -127,6 +129,72 @@ async def add_document(profile_id: UUID, request: Request, doc_type: Literal["PA
         return kyc.doc_view(d)
 
     return await run_in_threadpool(save)
+
+
+FULL_AADHAAR = "This shows a full 12-digit Aadhaar number. Use a masked Aadhaar (only the last four digits shown)."
+
+
+def refuse_full_aadhaar(data: bytes, mime: str) -> None:
+    """A PDF whose own text shows a full Aadhaar number is never read or kept."""
+    if mime == "application/pdf" and docproc.full_aadhaar_in(docproc.embedded_text(data) or []):
+        raise HTTPException(409, FULL_AADHAAR)
+
+
+def split_address(text: str | None) -> dict:
+    """An address as printed on an Aadhaar card, split into the KYC fields: PIN code, then state and city from the parts before it.
+    A best guess: the person checks every field before saving."""
+    if not text:
+        return {}
+    import re
+
+    t = " ".join(text.replace("\n", ", ").split())
+    pin = re.search(r"(?<!\d)([1-9]\d{2})\s?(\d{3})(?!\d)", t)
+    out: dict = {"pincode": pin.group(1) + pin.group(2)} if pin else {}
+    head = (t[:pin.start()] if pin else t).strip(" ,-")
+    parts = [x.strip() for x in head.split(",") if x.strip()]
+    if pin and len(parts) >= 3:  # without a PIN code the end of the address is not reliably the state
+        out |= {"state": parts[-1], "city": parts[-2], "address_line": ", ".join(parts[:-2])}
+    else:
+        out["address_line"] = head
+    return out
+
+
+@router.put("/kyc/{profile_id}/read-id")
+async def read_id(profile_id: UUID, request: Request, doc_type: Literal["PAN_CARD", "AADHAAR_MASKED"],
+                  staff: Staff = Depends(require_permission("application.intake")), conn=Depends(get_conn), deps=Depends(jobs.get_job_deps)):
+    """Read a new PAN card or masked Aadhaar and return the KYC fields it shows, to fill the update form. Nothing is stored here: the file
+    is kept only when the update is saved (PUT /kyc/{id}/documents)."""
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > MAX_BYTES:
+            raise HTTPException(413, f"Files are limited to {MAX_BYTES // (1024 * 1024)} MB")
+    kind = sniff(bytes(data[:16])) if data else None
+    if kind is None:
+        raise HTTPException(415, "Only PDF, PNG and JPEG files are accepted")
+
+    def read():
+        refuse_full_aadhaar(bytes(data), kind[0])
+        return _load(conn, profile_id), *income_proof.fields_of(conn, deps, doc_type, bytes(data), kind[0])
+
+    try:
+        p, fields, how = await run_in_threadpool(read)
+    except income_proof.NotRead as e:
+        raise HTTPException(422, f"The card could not be read: {e}. Fill in the details by hand.") from None
+    if (doc_type == "AADHAAR_MASKED" and docproc.UNMASKED_AADHAAR.search(fields.get("aadhaar_masked") or "")) or docproc.full_aadhaar_in([str(v or "") for v in fields.values()]):
+        raise HTTPException(409, FULL_AADHAAR)
+    digits = "".join(ch for ch in (fields.get("aadhaar_masked") or "") if ch.isdigit())
+    name = " ".join((fields.get("name") or "").split())
+    name = p["full_name"] if name.lower() == p["full_name"].lower() else name.title()  # cards print capitals: not a change of name
+    try:
+        dob = date.fromisoformat(str(fields.get("dob"))).isoformat()
+    except ValueError:  # not read as a date: the person types it
+        dob = None
+    out = {"full_name": name, "date_of_birth": dob, "gender": fields.get("gender") if fields.get("gender") in ("M", "F", "O") else None,
+           "aadhaar_last4": digits[-4:] if len(digits) >= 4 else None, **split_address(fields.get("address"))}
+    pan = fields.get("pan")
+    return {"fields": {k: v for k, v in out.items() if v}, "read_how": how,
+            "dob_differs": bool(dob and dob != str(p["date_of_birth"])), "pan_differs": bool(pan and pan != p["pan"]), "pan_read": pan}
 
 
 @router.post("/kyc/{profile_id}/update")

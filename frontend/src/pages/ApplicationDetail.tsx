@@ -88,7 +88,7 @@ function Detail() {
           <Figure label="AI recommendation" value={app.risk?.word ?? '—'} tone={app.risk ? RISK_TONE[app.risk.word] : undefined} />
         </div>
       </FiguresPanel>
-      <nav className="flex border-b border-line" aria-label="Application sections">
+      <nav className="flex flex-wrap border-b border-line" aria-label="Application sections">
         {tabs.map((t) => (
           <NavLink key={t.key} to={`/applications/${id}/${t.key}`}
             className={cn('-mb-px whitespace-nowrap border-b-2 px-2 py-2 text-sm transition-colors',

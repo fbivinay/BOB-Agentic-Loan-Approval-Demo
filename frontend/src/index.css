@@ -179,8 +179,9 @@
   }
   html {
     @apply font-sans;
-    /* 137.5% scale (the earlier 125%, then 110%) via root font-size, not `zoom`: zoom breaks Radix popover positioning. */
-    font-size: 22px;
+    /* Everything is sized in rem, so this one value fits the whole app to the window: 22px on a 1920px screen, about 18px on a 1440px
+       MacBook, smaller again when the window is short. The fixed 6px part keeps browser zoom working. Not `zoom`: it breaks Radix popovers. */
+    font-size: clamp(14px, min(6px + 0.8334vw, 6px + 1.8vh), 28px);
     overflow-anchor: none;
   }
   body {
@@ -188,7 +189,11 @@
     color: var(--ink);
     @apply text-sm antialiased;
     font-feature-settings: "cv05" 1;
+    overflow-wrap: break-word;
   }
+  /* A long word or number never pushes a column wider than its share, so nothing hangs out of its box. */
+  .grid > * { min-width: 0; }
+  dd { min-width: 0; overflow-wrap: anywhere; }
 }
 
 /* The ambient wash: one fixed layer, composited once, never repainted on scroll. */
@@ -479,7 +484,7 @@ body::before {
 .figure__label { font-size: 0.8rem; color: var(--ink-2); }
 .figure__value {
   margin-top: 0.2rem;
-  font-size: clamp(1.6rem, 3.4vw, 2.2rem);
+  font-size: min(clamp(1.6rem, 3.4vw, 2.2rem), 17cqi); /* 17cqi: ten characters always fit the box */
   line-height: 1.1;
   letter-spacing: -0.035em;
   font-weight: 650;
@@ -487,7 +492,7 @@ body::before {
   white-space: nowrap;
   color: var(--ink);
 }
-@container (max-width: 14rem) { .figure__value { font-size: 1.45rem; } }
+@container (max-width: 14rem) { .figure__value { font-size: min(1.45rem, 17cqi); } }
 /* Words instead of a number (e.g. a defect name): sized to the box's width so they always fit,
    and cut with an ellipsis if they still can't. */
 .figure__value--long {
@@ -496,7 +501,7 @@ body::before {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-@container (max-width: 14rem) { .figure__value--long { font-size: 1.05rem; } }
+@container (max-width: 14rem) { .figure__value--long { font-size: min(1.05rem, 15cqi); } }
 .figure__note { margin-top: 0.35rem; font-size: 0.7rem; color: var(--ink-3); }
 .figure--good .figure__value { color: var(--good); }
 .figure--watch .figure__value { color: var(--watch); }
@@ -568,6 +573,11 @@ body::before {
   white-space: nowrap;
 }
 .data-table tbody tr:last-child td { border-bottom: 0; }
+/* A narrow window (half a screen): cells wrap instead of running off the side. */
+@media (max-width: 1023px) {
+  .data-table thead th, .data-table td, .data-table td * { white-space: normal; }
+  .data-table thead th, .data-table td { padding-inline: 0.4rem; }
+}
 .data-table tbody tr { transition: background-color var(--t-fast) var(--ease); }
 .data-table tbody tr:hover td { background: color-mix(in srgb, var(--surface) 70%, transparent); }
 

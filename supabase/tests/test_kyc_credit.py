@@ -234,3 +234,25 @@ def test_simulation_is_deterministic_and_risk_is_explained():
     assert r["level"] == "HIGH" and r["reasons"]
     assert credit_profile.risk_category(790, "ESTABLISHED", "62.5", "RECOMMENDED_FOR_APPROVAL")["level"] == "HIGH"
     assert credit_profile.risk_category(790, "ESTABLISHED", "30", "RECOMMENDED_FOR_APPROVAL")["level"] == "LOW"
+
+
+def test_a_new_card_fills_the_kyc_update_form_and_nothing_is_saved_until_the_update(api, kw):  # noqa: F811
+    p = seed_profile(kw["admin"], "BOB-C0027", "SYNP0213813F", "VERIFIED")
+    lo = api.as_(LO)
+    url = f"/kyc/{p['id']}/read-id"
+    kw["gemini"].answers["AADHAAR_MASKED"] = Extraction(fields=[ef("name", "RAHUL MENON", "Name: RAHUL MENON"),
+                                                                ef("aadhaar_masked", "XXXX XXXX 4321", "Aadhaar: XXXX XXXX 4321"), *COMMON])
+    r = lo.put(url, params={"doc_type": "AADHAAR_MASKED"}, content=AADHAAR_PDF, headers={"Content-Type": "application/pdf"})
+    assert r.status_code == 200, r.text
+    f = r.json()["fields"]
+    assert (f["full_name"], f["date_of_birth"], f["gender"], f["aadhaar_last4"]) == ("Rahul Menon", "1994-08-21", "M", "4321")
+    assert f["address_line"] == "Flat 12B, Lakeview Residency, MG Road, Kochi" and "city" not in f  # no PIN code: not split, the person fills the rest
+    assert lo.get(f"/kyc/{p['id']}").json()["version"] == 1 and not kw["kyc_storage"].objects  # only read: no new version, no file kept
+    kw["gemini"].answers["AADHAAR_MASKED"] = Extraction(fields=[ef("name", "RAHUL MENON", "Name: RAHUL MENON"),
+                                                                ef("aadhaar_masked", "2345 6789 0123", "Aadhaar: 2345 6789 0123"), *COMMON])
+    r = lo.put(url, params={"doc_type": "AADHAAR_MASKED"}, content=UNMASKED_PDF, headers={"Content-Type": "application/pdf"})
+    assert r.status_code == 409 and "masked Aadhaar" in r.json()["detail"]
+    r = lo.put(f"/kyc/{p['id']}/documents", params={"doc_type": "AADHAAR_MASKED", "file_name": "a.pdf"}, content=UNMASKED_PDF)
+    assert r.status_code == 409 and not kw["kyc_storage"].objects  # and it is never kept
+    r = lo.put(url, params={"doc_type": "PAN_CARD"}, content=PAN_PDF).json()
+    assert r["pan_differs"] and r["dob_differs"]  # another person's card

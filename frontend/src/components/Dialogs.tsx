@@ -9,7 +9,7 @@ import { Textarea } from '@/components/ui/textarea'
 // on a refused request, so the person keeps what they typed and can try again.
 
 /** An action that needs a written reason of at least `min` characters (the same minimum the API enforces). */
-export function ReasonDialog({ trigger, title, description, label, min, max = 1000, confirmLabel, initial = '', extra, destructive, onConfirm }: {
+export function ReasonDialog({ trigger, title, description, label, min, max = 1000, confirmLabel, initial = '', extra, destructive, onOpen, onConfirm }: {
   trigger: ReactNode
   title: string
   description?: ReactNode
@@ -20,6 +20,7 @@ export function ReasonDialog({ trigger, title, description, label, min, max = 10
   initial?: string
   extra?: ReactNode
   destructive?: boolean
+  onOpen?: () => void // e.g. to clear what a cancelled attempt left in `extra`
   onConfirm: (reason: string) => Promise<unknown>
 }) {
   const [open, setOpen] = useState(false)
@@ -38,9 +39,9 @@ export function ReasonDialog({ trigger, title, description, label, min, max = 10
   }
 
   return (
-    <Dialog open={open} onOpenChange={(o) => !busy && setOpen(o)}>
+    <Dialog open={open} onOpenChange={(o) => { if (busy) return; if (o) onOpen?.(); setOpen(o) }}>
       <DialogTrigger asChild>{trigger}</DialogTrigger>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}

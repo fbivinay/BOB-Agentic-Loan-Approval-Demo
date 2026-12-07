@@ -90,7 +90,7 @@ function Body() {
       <div className="flex flex-wrap items-center justify-end gap-3">
         <WhenFilter when={when} onWhen={setWhen} />
         <select aria-label="Employment" value={employment} onChange={(e) => setEmployment(e.target.value)}
-          className={cn('select-chevron h-[47px] cursor-pointer appearance-none rounded-full border border-zinc-300 bg-surface pr-9 pl-4 text-[15.5px] font-medium shadow-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
+          className={cn('select-chevron h-[2.136rem] cursor-pointer appearance-none rounded-full border border-zinc-300 bg-surface pr-9 pl-4 text-[0.705rem] font-medium shadow-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
             employment ? 'text-brand' : 'text-ink-2')}>
           <option value="">All employment</option>
           {Object.entries(EMPLOYMENT).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
@@ -154,7 +154,7 @@ function Body() {
         )}
       </Panel>
 
-      <div className="grid grid-cols-[2fr_3fr] gap-4">
+      <div className="grid grid-cols-[2fr_3fr] gap-4 max-lg:grid-cols-1">
         <Panel title="Where the applications are now" note="Current status of the applications received in this selection.">
           {pipeline.length === 0 ? <p className="text-sm text-muted-foreground">Nothing in this selection.</p> : (
             <ul className="space-y-1.5">
@@ -193,7 +193,7 @@ function Body() {
         </Panel>
       </div>
 
-      <div className="grid grid-cols-[3fr_2fr] gap-4">
+      <div className="grid grid-cols-[3fr_2fr] gap-4 max-lg:grid-cols-1">
         <Panel title="Decisions by role" note="Referred: sent by the Assistant Manager to the Branch Manager.">
           <div className="data-table-wrap">
             <table className="data-table">

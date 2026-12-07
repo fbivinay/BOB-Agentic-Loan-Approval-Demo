@@ -26,15 +26,15 @@ const at = (score: number, r = R) => {
 function Dial({ score }: { score: number | null }) {
   const known = score !== null && score >= 0
   return (
-    <svg viewBox="0 0 220 128" className="w-full max-w-[15rem]" role="img"
+    <svg viewBox="-10 0 240 128" className="w-full max-w-[15rem]" role="img"
       aria-label={known ? `Credit score ${score} out of ${MAX}` : score === -1 ? 'No credit score' : 'Credit score not checked'}>
       {BANDS.map((b) => {
         const [x1, y1] = at(b.from), [x2, y2] = at(b.to)
         return <path key={b.from} d={`M ${x1} ${y1} A ${R} ${R} 0 0 1 ${x2} ${y2}`} fill="none" stroke={known ? b.color : 'var(--line)'} strokeWidth={16} />
       })}
       {[0, 300, 650, 750, MAX].map((t) => {
-        const [x, y] = at(t, R + 15)
-        return <text key={t} x={x} y={y} textAnchor="middle" dominantBaseline="middle" fontSize={9} fill="var(--ink-3)">{t}</text>
+        const [x, y] = at(t, R + 12)
+        return <text key={t} x={x} y={y} textAnchor={x < CX ? 'end' : 'start'} dominantBaseline="middle" fontSize={9} fill="var(--ink-3)">{t}</text>
       })}
       {known && (
         <>
@@ -99,10 +99,10 @@ export function CreditScore({ credit, rateTable, checkedOn, emis, onRefresh, ref
           </Button>
         )}
       </div>
-      <div className="flex items-center gap-5">
-        <div className="flex shrink-0 flex-col items-center">
+      <div className={cn('flex items-center gap-5 max-lg:flex-wrap max-lg:justify-center', !rows.length && 'justify-center')}>
+        <div className={cn('flex flex-col items-center', rows.length ? 'shrink-0' : 'w-full')}>
           <Dial score={score} />
-          <span className={cn('-mt-6 text-3xl font-semibold tabular-nums', score === null && 'text-muted-foreground')}>
+          <span className={cn('-mt-2.5 text-3xl font-semibold tabular-nums', score === null && 'text-muted-foreground')}>
             {score !== null && score >= 0 ? <span className="score-count" style={{ '--score': score } as CSSProperties} aria-hidden="true" /> : (score ?? '—')}
           </span>
           <span className="text-xs text-muted-foreground">
