@@ -1,58 +1,127 @@
-import { Mermaid } from '@/components/Mermaid'
+import { useEffect, useState } from 'react'
+import { Landmark, Users } from 'lucide-react'
+import {
+  siFastapi, siGithub, siGithubactions, siGmail, siGooglebigquery, siGooglegemini, siLanggraph, siReact, siRender,
+  siResend, siSupabase, siVercel, type SimpleIcon,
+} from 'simple-icons'
 import { PublicLayout, Section } from '@/pages/public/PublicLayout'
-import { ASSESSMENT_GRAPH, DOCUMENT_GRAPH, LIFECYCLE, MONITOR, SYSTEM } from '@/pages/public/diagrams'
+import { cn } from '@/lib/utils'
 
-// As in docs/REQUIREMENTS.md (permissions matrix). Configurable ones are demo permissions.
-const MATRIX: [string, boolean, boolean, boolean, boolean][] = [
-  ['Enquiries: create, edit, convert, close', true, false, false, false],
-  ['Intake, uploads, verify documents, resolve discrepancies, attest', true, false, false, false],
-  ['Forward an assessed application', true, false, false, false],
-  ['Claim, approve or decline', false, true, true, false],
-  ['Take over, refer for reconsideration, adjust terms', false, false, true, false],
-  ['Record acceptance and the pre-disbursement checklist', true, true, true, true],
-  ['Release a disbursement, once approved', true, true, true, true],
-  ['Analytics and system status', false, true, true, false],
+// Who may do what, as the database enforces it today (role_permissions plus the four-eyes guards, migrations 0015–0038).
+const MATRIX: [string, boolean, boolean, boolean][] = [
+  ['Raise an enquiry, upload and verify documents, forward the file', true, true, true],
+  ['Approve or decline (never a file you worked on)', false, true, true],
+  ['Refer a file to the Branch Manager, with a note', false, true, false],
+  ['Take over a file, change the terms with a reason', false, false, true],
+  ['After approval: record acceptance, checklist, release the money', true, true, true],
+  ['Analytics', false, false, true],
 ]
 
-function Diagram({ title, chart, caption }: { title: string; chart: string; caption: string }) {
-  return (
-    <Section title={title}>
-      <div className="card space-y-3">
-        <Mermaid chart={chart} />
-        <p className="text-sm text-ink-2">{caption}</p>
-      </div>
-    </Section>
-  )
+type Logo = SimpleIcon | typeof Users
+type Tool = { logo: Logo; name: string; lines: [string, string] }
+type Stage = { label: string; tools: Tool[] }
+
+// Follow one loan through the stack, in the order the data moves.
+const STAGES: Stage[] = [
+  { label: 'People', tools: [{ logo: Users, name: 'Branch staff', lines: ['Loan officer and managers.', 'Work in a desktop browser.'] }] },
+  { label: 'Show', tools: [
+    { logo: siVercel, name: 'Vercel', lines: ['Hosts the staff app.', 'Redeploys on every push.'] },
+    { logo: siReact, name: 'React · Vite', lines: ['Every screen and chart.', 'Fast, typed, animated.'] },
+  ] },
+  { label: 'Sign in', tools: [{ logo: siSupabase, name: 'Supabase Auth', lines: ['Staff sign in here.', 'Roles come from the database.'] }] },
+  { label: 'Serve', tools: [
+    { logo: siRender, name: 'Render', lines: ['Runs the backend.', 'Free tier, wakes on request.'] },
+    { logo: siFastapi, name: 'FastAPI', lines: ['The only door to data and AI.', 'Checks every permission.'] },
+  ] },
+  { label: 'Think', tools: [
+    { logo: siLanggraph, name: 'LangGraph', lines: ['Runs the reader and checker agents.', 'Every step logged.'] },
+    { logo: siGooglegemini, name: 'Gemini API', lines: ['Reads scans, explains decisions.', 'Sees no full Aadhaar.'] },
+  ] },
+  { label: 'Store', tools: [
+    { logo: siSupabase, name: 'Supabase Postgres', lines: ['Live applications and decisions.', 'Append-only audit trail.'] },
+    { logo: siSupabase, name: 'Supabase Storage', lines: ['Uploaded PDFs and photos.', 'Private buckets only.'] },
+    { logo: siGooglebigquery, name: 'Google BigQuery', lines: ['The lakehouse: raw, clean, gold.', 'Answer key locked away.'] },
+  ] },
+  { label: 'Notify', tools: [
+    { logo: siResend, name: 'Resend', lines: ['Sends sanction and decision emails.', 'With the PDFs attached.'] },
+    { logo: siGmail, name: 'Mail inbox', lines: ['Where the emails land.', 'A test inbox for the demo.'] },
+  ] },
+  { label: 'Automate', tools: [
+    { logo: siGithubactions, name: 'GitHub Actions', lines: ['Hourly: copies events to BigQuery.', 'Daily: watches the bank’s rules.'] },
+    { logo: Landmark, name: 'RBI · Bank of Baroda', lines: ['Official pages, read daily.', 'Changes become proposals.'] },
+    { logo: siGithub, name: 'GitHub', lines: ['All the code lives here.', 'A push deploys everything.'] },
+  ] },
+]
+
+function LogoMark({ logo }: { logo: Logo }) {
+  if ('path' in logo) {
+    return (
+      <svg viewBox="0 0 24 24" className="size-6" role="img" aria-label={logo.title}>
+        <path d={logo.path} fill={`#${logo.hex}`} />
+      </svg>
+    )
+  }
+  const Icon = logo
+  return <Icon className="size-6 text-brand" />
+}
+
+function Connector({ dir }: { dir: 'right' | 'left' | 'down' }) {
+  return <span className={`stack-link stack-link--${dir}`} aria-hidden><i /><i /></span>
 }
 
 export function Architecture() {
+  const [at, setAt] = useState(0)
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    const t = setInterval(() => setAt((a) => (a + 1) % STAGES.length), 2400)
+    return () => clearInterval(t)
+  }, [])
   return (
-    <PublicLayout eyebrow="Architecture" title="How it fits together">
-      <Diagram title="System context" chart={SYSTEM}
-        caption="The backend is the only client of the database, storage, BigQuery, Gemini and Resend. The browser holds only the Supabase anon key and the signed-in person's token; roles are read from the database, never from the sign-in token: live for every change, at most 30 seconds old for page reads." />
-      <Diagram title="A loan, start to finish" chart={LIFECYCLE}
-        caption="Every status change is a database transition with its actor, and the append-only audit trail records who did what and why." />
-      <Diagram title="Document graph" chart={DOCUMENT_GRAPH}
-        caption="One labelled text method per document. Prepared text is never evidence, and every AI value is a suggestion until a person confirms it." />
-      <Diagram title="Assessment graph" chart={ASSESSMENT_GRAPH}
-        caption="The recommendation comes from the deterministic engine alone. A missing credit history is never a failure: thin-file and new-to-credit applicants are assessed on the evidence that exists." />
-      <Diagram title="Policy monitor" chart={MONITOR}
-        caption="Each proposal becomes a candidate rule set with that one change. It goes live automatically only if the golden cases pass; a figure for a group the rules cannot express, or two sources that disagree, is never applied." />
+    <PublicLayout title="Tech Stack">
+      <ol className="stack-flow">
+        {STAGES.map((s, i) => {
+          const row = i < 4 ? 1 : 2
+          const col = row === 1 ? i + 1 : 8 - i // second row runs right to left, like a snake
+          return (
+            <li key={s.label} className={cn('stack-stage', i <= at && 'is-past', i === at && 'is-on')}
+              style={{ gridRow: row, gridColumn: col, animationDelay: `${i * 90}ms` }}>
+              <p className="stack-stage__head"><span>{i + 1}</span>{s.label}</p>
+              <div className="space-y-3">
+                {s.tools.map((t) => (
+                  <div key={t.name} className="stack-card">
+                    <span className="stack-card__logo"><LogoMark logo={t.logo} /></span>
+                    <div>
+                      <p className="font-semibold">{t.name}</p>
+                      <p className="text-sm text-ink-2">{t.lines[0]}<br />{t.lines[1]}</p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              {i < 3 && <Connector dir="right" />}
+              {i === 3 && <Connector dir="down" />}
+              {i > 3 && i < 7 && <Connector dir="left" />}
+            </li>
+          )
+        })}
+      </ol>
       <Section title="Who may do what">
         <div className="data-table-wrap">
           <table className="data-table">
-            <thead><tr><th>Action</th><th>Loan Officer</th><th>Assistant Manager</th><th>Branch Manager</th><th>Kind</th></tr></thead>
+            <thead><tr><th>Action</th><th>Loan Officer</th><th>Assistant Manager</th><th>Branch Manager</th></tr></thead>
             <tbody>
-              {MATRIX.map(([what, lo, am, bm, demo]) => (
+              {MATRIX.map(([what, ...who]) => (
                 <tr key={what}>
                   <td className="whitespace-normal!">{what}</td>
-                  {[lo, am, bm].map((v, i) => <td key={i} className="text-center">{v ? '✔' : ''}</td>)}
-                  <td className="text-xs">{demo ? 'Configurable' : 'Fixed'}</td>
+                  {who.map((v, i) => <td key={i} className="text-center">{v ? '✔' : ''}</td>)}
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        <ul className="grid max-w-4xl list-disc gap-1 pl-5 text-sm text-ink-2">
+          <li><strong>Four eyes:</strong> whoever raised, uploaded, verified or forwarded a file can never decide it. Another manager does.</li>
+          <li><strong>Bank rule changes:</strong> no one switches them on by hand. A change goes live by itself only if every test case passes.</li>
+        </ul>
       </Section>
     </PublicLayout>
   )

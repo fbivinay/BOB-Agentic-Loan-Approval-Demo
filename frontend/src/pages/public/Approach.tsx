@@ -83,7 +83,7 @@ function DocPic() {
 }
 
 const KINDS = [
-  { pic: <TablePic />, icon: Table2, title: 'Structured', what: 'Customers, accounts, loans, repayments, credit scores', real: false, from: '1,000 made-up customers' },
+  { pic: <TablePic />, icon: Table2, title: 'Structured', what: 'Customers, accounts, loans, repayments, credit scores', real: false, from: '600 existing + 400 new customers' },
   { pic: <JsonPic />, icon: Braces, title: 'Semi-structured', what: 'Bank rules cut into passages, app events, AI answers', real: true, from: 'Bank of Baroda and RBI websites' },
   { pic: <DocPic />, icon: FileText, title: 'Unstructured', what: 'PAN, Aadhaar (masked), payslips, bank statements', real: false, from: 'Test documents we made' },
 ]

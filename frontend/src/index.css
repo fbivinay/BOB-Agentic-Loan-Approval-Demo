@@ -1078,3 +1078,41 @@ html:has(.act) { scroll-behavior: smooth; }
   .reveal, .story-svg .pop { opacity: 1; translate: none; scale: 1; transition: none; }
   .flow-line, .bar, .scan, .pulse rect, .is-in .stamp, .story-progress, .story-steps button::after, .pic-row, .pic-type, .pic-scan { animation: none; }
 }
+
+/* =================================================== architecture: built with == */
+.stack-flow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); column-gap: 3rem; row-gap: 3.5rem; }
+.stack-stage { position: relative; animation: rise-in 600ms var(--ease-out) both; --rise-y: 24px; --rise-s: 0.98; }
+.stack-stage__head { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.75rem; font: 500 0.78rem var(--font-mono, monospace);
+  letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-2); }
+.stack-stage__head span { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; border-radius: 999px; background: var(--ink); color: #fff;
+  font-size: 0.8rem; letter-spacing: 0; transition: box-shadow 400ms var(--ease), background 400ms var(--ease); }
+.stack-stage.is-on .stack-stage__head span { background: var(--brand); box-shadow: 0 0 0 6px color-mix(in srgb, var(--brand) 22%, transparent); }
+
+.stack-card { display: flex; gap: 0.9rem; align-items: flex-start; padding: 1rem; border-radius: 1rem; background: var(--surface);
+  border: 1.5px solid var(--line); box-shadow: var(--glass-shadow);
+  transition: border-color 400ms var(--ease), box-shadow 400ms var(--ease), translate var(--t-base) var(--ease); }
+.stack-card:hover { translate: 0 var(--lift-y); box-shadow: var(--glass-shadow-lift); }
+.stack-stage.is-on .stack-card { border-color: var(--brand); box-shadow: 0 14px 30px -16px color-mix(in srgb, var(--brand) 55%, transparent); }
+.stack-card__logo { flex: none; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 0.8rem; background: var(--surface-2);
+  border: 1px solid var(--line); transition: scale 400ms var(--ease-out); }
+.stack-stage.is-on .stack-card__logo { scale: 1.08; }
+
+/* Dashed links with dots running along them, pointing the way the data goes. */
+.stack-link { position: absolute; display: block; }
+.stack-link--right, .stack-link--left { top: 4.6rem; width: 3rem; height: 2px;
+  background: repeating-linear-gradient(90deg, var(--line-strong) 0 5px, transparent 5px 10px); }
+.stack-link--right { right: -3rem; }
+.stack-link--left { left: -3rem; }
+.stack-link--down { left: 50%; bottom: -3.5rem; width: 2px; height: 3.5rem;
+  background: repeating-linear-gradient(180deg, var(--line-strong) 0 5px, transparent 5px 10px); }
+.stack-link i { position: absolute; width: 7px; height: 7px; border-radius: 999px; background: var(--brand); top: -2.5px; left: -2.5px;
+  animation: link-x 1.6s linear infinite; }
+.stack-link i:nth-child(2) { animation-delay: -0.8s; background: var(--ink-3); }
+.stack-link--left i { animation-name: link-x-back; }
+.stack-link--down i { animation-name: link-y; }
+@keyframes link-x { from { translate: 0 0; } to { translate: 3rem 0; } }
+@keyframes link-x-back { from { translate: 3rem 0; } to { translate: 0 0; } }
+@keyframes link-y { from { translate: 0 0; } to { translate: 0 3.5rem; } }
+@media (prefers-reduced-motion: reduce) {
+  .stack-link i, .stack-stage { animation: none; }
+}
