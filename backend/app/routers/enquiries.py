@@ -238,9 +238,9 @@ def load(conn, enquiry_id: UUID) -> dict:
     with conn.pipeline():  # both reads in one round trip to the database: sent together, then read once the block ends
         row = conn.execute("SELECT e.*, a.customer_id, a.bank_relationship, a.full_name, a.date_of_birth, a.mobile, a.pan, a.employment_type, a.is_staff, "
                            "a.residency_status FROM enquiries e JOIN applicants a ON a.id = e.applicant_id WHERE e.id = %s", (enquiry_id,))
-        # one row per file: the same file uploaded again (e.g. to retry a reading) replaces the earlier one on screen and in the figures
+        # a removed document stays on record (rows are never deleted) but counts nowhere; one row per file: the same file uploaded again (e.g. to retry a reading) replaces the earlier one on screen and in the figures
         docs = conn.execute("SELECT * FROM (SELECT DISTINCT ON (sha256) * FROM enquiry_documents WHERE enquiry_id = %s "
-                            "ORDER BY sha256, uploaded_at DESC) d ORDER BY uploaded_at", (enquiry_id,))
+                            "AND NOT coalesce(reading ? 'removed', false) ORDER BY sha256, uploaded_at DESC) d ORDER BY uploaded_at", (enquiry_id,))
     row = row.fetchone()
     if row is None:
         raise HTTPException(404, "Enquiry not found")
@@ -614,6 +614,41 @@ def save_income_proof(conn, storage, deps, staff: Staff, enquiry_id: UUID, doc_t
     return view(load(conn, enquiry_id))
 
 
+def save_estimate(conn, rs, row: dict, docs: list[dict], today: date, dropped: str | None = None) -> None:
+    """Works the draft's estimate out again from these documents and saves it, inside the caller's transaction. `dropped`: a checklist
+    code the customer no longer has a document for."""
+    inputs = with_documents(row["indicative"]["inputs"], docs)
+    inputs["documents_available"] = sorted((set(inputs["documents_available"]) & known_codes(rs)) - {dropped})
+    est = compute(rs, row, inputs, today)
+    if conn.execute("UPDATE enquiries SET indicative = %s, docs_checklist = %s, version = version + 1, updated_at = now() WHERE id = %s AND status = 'DRAFT' "
+                    "AND version = %s RETURNING id", (json.dumps(est), json.dumps(est["documents"]), row["id"], row["version"])).fetchone() is None:
+        raise HTTPException(409, "The enquiry changed since you opened it. Reload it and try again.")
+
+
+@router.post("/enquiries/{enquiry_id}/documents/{doc_id}/remove")
+def remove_document(enquiry_id: UUID, doc_id: UUID, staff: Staff = Depends(require_permission("enquiry.manage")), conn=Depends(get_conn),
+                    today: date = Depends(get_today)):
+    """Takes a wrong document off a draft, so a correct copy can replace it. The record and the file are kept, with who removed it and
+    when; it no longer counts in the checks or the estimate and is not carried into the application."""
+    from datetime import datetime, timezone
+
+    row = load(conn, enquiry_id)
+    if row["status"] != "DRAFT":
+        raise HTTPException(409, f"Documents can be removed only from a DRAFT enquiry (this one is {row['status']})")
+    d = next((d for d in row["income_documents"] if d["id"] == doc_id), None)
+    if d is None:
+        raise HTTPException(404, "No such document on this enquiry")
+    rest, rs = [x for x in row["income_documents"] if x is not d], active_rule_set(conn)
+    code = income_proof.REQUIREMENT[d["doc_type"]]
+    stamp = {"by": str(staff.user_id), "by_name": staff.full_name, "at": datetime.now(timezone.utc).isoformat()}
+    with staff_tx(conn, staff.user_id, staff.role):
+        # every upload of this same file, or an earlier one would take its place
+        conn.execute("UPDATE enquiry_documents SET reading = coalesce(reading, '{}'::jsonb) || jsonb_build_object('removed', %s::jsonb) WHERE enquiry_id = %s AND sha256 = %s "
+                     "AND NOT coalesce(reading ? 'removed', false)", (json.dumps(stamp), enquiry_id, d["sha256"]))
+        save_estimate(conn, rs, row, rest, today, None if any(income_proof.REQUIREMENT[x["doc_type"]] == code for x in rest) else code)
+    return view(load(conn, enquiry_id))
+
+
 @router.post("/enquiries/{enquiry_id}/problems/pass")
 def pass_problem(enquiry_id: UUID, body: PassProblem, staff: Staff = Depends(require_permission("document.verify")), conn=Depends(get_conn),
                  today: date = Depends(get_today)):
@@ -643,12 +678,7 @@ def pass_problem(enquiry_id: UUID, body: PassProblem, staff: Staff = Depends(req
             conn.execute("UPDATE enquiry_documents SET reading = jsonb_set(reading, '{accepted_checks}', coalesce(reading -> 'accepted_checks', '[]'::jsonb) || %s::jsonb) "
                          "WHERE id = %s", (json.dumps([stamp | {"text": body.text}]), statement["id"]))
             statement["reading"] = statement["reading"] | {"accepted_checks": [*statement["reading"].get("accepted_checks", []), {"text": body.text}]}
-            inputs = with_documents(row["indicative"]["inputs"], docs)
-            inputs["documents_available"] = sorted(set(inputs["documents_available"]) & known_codes(rs))
-            est = compute(rs, row, inputs, today)
-            if conn.execute("UPDATE enquiries SET indicative = %s, docs_checklist = %s, version = version + 1, updated_at = now() WHERE id = %s AND status = 'DRAFT' "
-                            "AND version = %s RETURNING id", (json.dumps(est), json.dumps(est["documents"]), enquiry_id, row["version"])).fetchone() is None:
-                raise HTTPException(409, "The enquiry changed since you opened it. Reload it and try again.")
+            save_estimate(conn, rs, row, docs, today)
     return view(load(conn, enquiry_id))
 
 
@@ -657,7 +687,8 @@ def carry_income_proof(conn, storage, staff: Staff, enquiry_id: UUID, app_id: UU
     from app.routers.applications import save_document
 
     carried, seen = [], set()
-    for d in conn.execute("SELECT * FROM enquiry_documents WHERE enquiry_id = %s AND carried_to_document_id IS NULL ORDER BY uploaded_at DESC", (enquiry_id,)).fetchall():
+    for d in conn.execute("SELECT * FROM enquiry_documents WHERE enquiry_id = %s AND carried_to_document_id IS NULL "
+                          "AND NOT coalesce(reading ? 'removed', false) ORDER BY uploaded_at DESC", (enquiry_id,)).fetchall():
         if d["sha256"] in seen:  # the same file uploaded twice: carried once
             continue
         seen.add(d["sha256"])

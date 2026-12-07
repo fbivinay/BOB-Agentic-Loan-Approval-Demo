@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { ArrowRight, BadgeCheck, Calculator, CheckCircle2, FileCheck2, XCircle } from 'lucide-react'
+import { ArrowRight, BadgeCheck, Calculator, CheckCircle2, FileCheck2, Trash2, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { PageHead } from '@/components/PageHead'
@@ -99,7 +99,7 @@ function Detail() {
         {group === 'income' && editable && <p className="text-sm text-muted-foreground">{incomeHelp(e.applicant.employment_type)}</p>}
         {problems.length > 0 && (
           <Banner tone="problem">
-            <span className="font-medium">{problems.length === 1 ? 'A problem' : `${problems.length} problems`} found. Check against the original and pass it, or ask the customer for a correct copy:</span>
+            <span className="font-medium">{problems.length === 1 ? 'A problem' : `${problems.length} problems`} found. Check against the original and pass it, or remove it and upload a correct copy:</span>
             <ul className="mt-2 space-y-2">
               {problems.map((p) => (
                 <li key={`${p.doc_id}-${p.text}`} className="flex flex-wrap items-center justify-between gap-2">
@@ -130,7 +130,13 @@ function Detail() {
         {missing.length > 0 && <Banner tone="watch">Still required before converting: {missing.join(' and ')}.</Banner>}
         {group === 'income' && e.indicative.income_check && <IncomeCheckResult check={e.indicative.income_check} customerId={e.applicant.customer_id} />}
         {docs.length > 0
-          ? <ul className="divide-y divide-line">{docs.map((d) => <ReadingRow key={d.id} name={d.original_name} reading={d.reading} />)}</ul>
+          ? <ul className="divide-y divide-line">{docs.map((d) => (
+              <ReadingRow key={d.id} name={d.original_name} reading={d.reading} action={editable && (
+                <ConfirmDialog trigger={<Button size="sm" variant="outline" disabled={!!uploading} aria-label={`Remove ${d.original_name}`}><Trash2 /> Remove</Button>} title="Remove this document" destructive
+                  body={<p>{d.original_name} is taken off this enquiry, so you can upload a correct copy. Who removed it stays on record.</p>} confirmLabel="Remove"
+                  onConfirm={() => run(() => api(`/enquiries/${e.id}/documents/${d.id}/remove`, { method: 'POST' }), { ok: 'Document removed', onDone: reload })} />
+              )} />
+            ))}</ul>
           : <p className="text-sm text-muted-foreground">{{ income: 'No income proof uploaded yet.', pan: 'No PAN card uploaded yet.', id: 'No Aadhaar, driving licence or passport uploaded yet.' }[group]}</p>}
         {uploading === group && <AiReviewing key={uploadingFile} label={{ income: 'the income proof', pan: 'the PAN card', id: 'the ID proof' }[group] + uploadingFile} />}
         {editable && (

@@ -197,6 +197,30 @@ def test_a_name_date_of_birth_or_pan_problem_blocks_conversion_until_passed(api,
     assert r.status_code == 200 and r.json()["problem_items"] == [] and go().status_code == 201
 
 
+def test_a_removed_document_stays_on_record_but_counts_nowhere(api, env, files):
+    lo = api.as_("LOAN_OFFICER")
+    e = id_proof(lo, create(lo, customer_id="BOB-C0027").json())
+    put = lambda name: lo.put(f"/enquiries/{e['id']}/documents", params={"doc_type": "PAN_CARD", "file_name": "p.pdf"}, content=b"%PDF-1.4 " + name + b" %%EOF", headers={"Content-Type": "application/pdf"})  # noqa: E731
+    lo.put(f"/enquiries/{e['id']}/documents", params={"doc_type": "PAN_CARD", "file_name": "again.pdf"}, content=b"%PDF-1.4\nPAN_CARD\n%%EOF\n", headers={"Content-Type": "application/pdf"})  # the same file twice
+    env["admin"].execute("UPDATE enquiry_documents SET reading = %s::jsonb WHERE enquiry_id = %s AND doc_type = 'PAN_CARD'",
+                         (json.dumps({"kind": "PAN card", "problems": ["PAN on the document is wrong"]}), e["id"]))
+    e = lo.get(f"/enquiries/{e['id']}").json()
+    bad = e["problem_items"][0]["doc_id"]
+    r = lo.post(f"/enquiries/{e['id']}/documents/{bad}/remove")
+    assert r.status_code == 200, r.text
+    e = r.json()
+    assert e["problem_items"] == [] and e["missing_id"] == ["PAN card"] and "PAN_CARD" in {d["code"] for d in e["documents"]["missing"]}
+    assert lo.post(f"/enquiries/{e['id']}/documents/{bad}/remove").status_code == 404
+    kept = env["admin"].execute("SELECT reading -> 'removed' ->> 'by' AS by FROM enquiry_documents WHERE enquiry_id = %s AND doc_type = 'PAN_CARD'", (e["id"],)).fetchall()
+    assert [k["by"] for k in kept] == [str(env["LOAN_OFFICER"].user_id)] * 2
+    e = put(b"correct").json()
+    r = lo.post(f"/enquiries/{e['id']}/convert", json={"expected_version": e["version"], "confirm": True})
+    assert r.status_code == 201, r.text
+    n = env["admin"].execute("SELECT count(*) AS n FROM documents WHERE application_id = %s AND doc_type = 'PAN_CARD'", (r.json()["application_id"],)).fetchone()["n"]
+    assert n == 1  # only the correct copy is carried over
+    assert lo.post(f"/enquiries/{e['id']}/documents/{e['income_documents'][0]['id']}/remove").status_code == 409  # converted
+
+
 def test_new_to_bank_enquiry_registers_the_person_and_carries_the_premium(api, env):
     r = create(api.as_("LOAN_OFFICER"), applicant=NTB, declared_credit_history="NONE", other_lender_emi="0")
     assert r.status_code == 201, r.text

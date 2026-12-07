@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AlertTriangle, CheckCircle2, FileDown, FileText, Loader2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
 import { API_URL } from '@/lib/api'
@@ -37,12 +37,13 @@ export const missingId = (kinds: string[]) => [...(kinds.includes('PAN_CARD') ? 
   ...(kinds.some((k) => SECOND_ID.includes(k)) ? [] : ['Aadhaar, driving licence or passport'])]
 
 /** What the AI read from one income document: just the main information. */
-export function ReadingRow({ name, reading }: { name: string; reading: IncomeReading | null }) {
+export function ReadingRow({ name, reading, action }: { name: string; reading: IncomeReading | null; action?: ReactNode }) {
   if (!reading || reading.not_read) {
     return (
       <li className="flex items-start gap-2 py-2.5 text-sm">
         <AlertTriangle className="mt-0.5 size-4 shrink-0 text-watch" />
-        <span>{name}<span className="block text-xs text-muted-foreground">Could not be read now{reading?.not_read ? `: ${reading.not_read}` : ''}. It is read again in the application.</span></span>
+        <span className="min-w-0 flex-1">{name}<span className="block text-xs text-muted-foreground">Could not be read now{reading?.not_read ? `: ${reading.not_read}` : ''}. It is read again in the application.</span></span>
+        {action}
       </li>
     )
   }
@@ -67,6 +68,7 @@ export function ReadingRow({ name, reading }: { name: string; reading: IncomeRea
           : <span key={p} className="block text-xs font-medium text-problem"><AlertTriangle className="mr-1 inline size-3" />{p}</span>)}
         <span className="block text-xs text-muted-foreground">{reading.read_how} · {name}</span>
       </span>
+      {action}
     </li>
   )
 }
