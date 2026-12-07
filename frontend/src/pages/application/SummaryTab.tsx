@@ -4,6 +4,7 @@ import { CheckCircle2, FileText, Loader2 } from 'lucide-react'
 import { openSigned } from '@/pages/application/DocumentsTab'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { FactBoxes } from '@/components/FactBoxes'
 import { Field, selectClass } from '@/components/Field'
 import { Pill, StatusPill } from '@/components/StatusPill'
 import { api } from '@/lib/api'
@@ -22,6 +23,34 @@ const LABEL: Record<string, string> = { email: 'Email', address_line: 'Address',
 
 function Row({ k, v }: { k: string; v: React.ReactNode }) {
   return <><dt className="text-muted-foreground">{k}</dt><dd>{v ?? '—'}</dd></>
+}
+
+/** The loan going ahead: what kind it is, what it costs, and what reaches the customer once the charges are taken out. */
+function LoanDetails({ loan }: { loan: NonNullable<TabProps['app']['loan']> }) {
+  const boxes: [string, string][] = [
+    ['Loan type', 'Personal loan'], ['Rate type', 'Fixed rate'], ['Interest method', 'Reducing balance'], ['Interest rate', `${loan.rate_percent}% a year`],
+    ['Loan amount', inr(loan.amount)], ['EMI', `${inr(loan.emi)} a month`], ['Duration', months(loan.tenure_months)], ['Total to repay', inr(loan.total_payable)],
+  ]
+  const lines: [string, string][] = [
+    ['Loan amount', inr(loan.amount)], ['Bank processing fee', `− ${inr(loan.processing_fee)}`], ['GST on the fee', `− ${inr(loan.gst_on_fee)}`],
+    ...(Number(loan.stamp_duty) ? [['Stamp duty', `− ${inr(loan.stamp_duty)}`] as [string, string]] : []),
+  ]
+  return (
+    <section className="card space-y-4">
+      <h2 className="section-head">Loan details</h2>
+      <FactBoxes boxes={boxes} />
+      <div className="space-y-2">
+        <h3 className="text-sm font-semibold">{loan.approved ? 'Charges' : 'Charges (estimate)'}</h3>
+        <table className="w-full max-w-xl text-sm tabular-nums">
+          <tbody>
+            {lines.map(([k, v]) => <tr key={k} className="border-b border-line"><td className="py-1.5 text-muted-foreground">{k}</td><td className="py-1.5 text-right">{v}</td></tr>)}
+            <tr className="font-semibold"><td className="py-2">Customer receives</td><td className="py-2 text-right text-good">{inr(loan.net_disbursed)}</td></tr>
+          </tbody>
+        </table>
+        <p className="text-xs text-muted-foreground">Total charges {inr(loan.upfront_charges)}, taken from the loan when it is paid out. The loan and the EMI stay on the full {inr(loan.amount)}.</p>
+      </div>
+    </section>
+  )
 }
 
 export function SummaryTab({ app, reload }: TabProps) {
@@ -116,6 +145,8 @@ export function SummaryTab({ app, reload }: TabProps) {
         </section>
       )}
 
+      {app.loan && <LoanDetails loan={app.loan} />}
+
       <div className="grid grid-cols-2 gap-4">
         <section className="card space-y-3">
           <h2 className="section-head">Applicant</h2>
@@ -139,15 +170,6 @@ export function SummaryTab({ app, reload }: TabProps) {
             {!ntb && <Row k="Salary credited here" v={app.income_credited_here ? 'Yes, to this Bank of Baroda account' : 'No'} />}
             <Row k="Intake completed" v={app.intake.completed ? dateTimeIN(app.intake.completed_at) : 'Not yet'} />
           </dl>
-          <h3 className="pt-2 text-sm font-medium">Terms</h3>
-          <ul className="space-y-1 text-sm">
-            {app.terms.map((t, i) => (
-              <li key={i} className="flex items-center gap-2">
-                <Pill>{statusLabel(t.kind)}</Pill>
-                <span className="tabular">{inr(t.amount)} · {t.rate_percent}% · {months(t.tenure_months)}</span>
-              </li>
-            ))}
-          </ul>
         </section>
       </div>
 

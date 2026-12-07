@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { ArrowRightLeft, ArrowUpRight, CheckCircle2, Hand, Send, SlidersHorizontal, Undo2, XCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { FactBoxes } from '@/components/FactBoxes'
 import { Field } from '@/components/Field'
 import { ConfirmDialog, ReasonDialog } from '@/components/Dialogs'
-import { AiPill, Banner } from '@/components/Labels'
+import { Banner } from '@/components/Labels'
 import { Pill, StatusPill } from '@/components/StatusPill'
 import { api } from '@/lib/api'
 import { useAction, useApi } from '@/lib/useApi'
@@ -12,21 +13,56 @@ import { ROLE_LABEL, type Role } from '@/lib/session'
 import { dateTimeIN, inr, months } from '@/lib/format'
 import { statusLabel } from '@/lib/status'
 import { checkTerms, percentToBp } from '@/lib/terms'
-import type { ReviewView, TermsView } from '@/lib/types'
+import type { ReviewView } from '@/lib/types'
 import type { TabProps } from '@/pages/ApplicationDetail'
 import { BlockSkeleton } from '@/components/AppShell'
 
-function Terms({ label, t }: { label: string; t: TermsView | null }) {
+/** The loan as approved, or as approval would grant it: its figures in boxes, then its terms and conditions. */
+function KeyFacts({ r }: { r: ReviewView }) {
+  const { approved, current, eligible, facts } = r.terms
+  const t = approved ?? current
+  const boxes: [string, string][] = t ? [
+    ['Loan amount', inr(t.amount)], ['Interest rate', `${t.rate_percent}% a year`], ['EMI', `${inr(t.emi)} a month`], ['Duration', months(t.tenure_months)],
+    ...(facts ? [['Total interest', inr(facts.total_interest)], ['Total to repay', inr(facts.total_payable)], ['Charges', inr(facts.upfront_charges)],
+      ['Customer receives', inr(facts.net_disbursed)]] as [string, string][] : []),
+  ] : []
   return (
-    <div className="rounded-lg border border-line bg-white px-3 py-2.5">
-      <p className="text-xs text-muted-foreground">{label}</p>
+    <section className="card space-y-5">
+      <div className="flex flex-wrap items-center gap-3">
+        <h2 className="section-head">Key Facts</h2>
+        {approved && <StatusPill status="APPROVED" />}
+      </div>
       {t ? (
-        <>
-          <p className="text-sm font-semibold tabular">{inr(t.amount)} · {t.rate_percent}% · {months(t.tenure_months)}</p>
-          <p className="text-xs text-muted-foreground tabular">EMI {inr(t.emi)}</p>
-        </>
-      ) : <p className="text-sm text-muted-foreground">—</p>}
-    </div>
+        <FactBoxes boxes={boxes} />
+      ) : <p className="text-sm text-muted-foreground">No loan amount is eligible, so there are no terms.</p>}
+      {t && !approved && eligible && Number(t.amount) > Number(eligible.amount) && (
+        <Banner tone="watch">{inr(t.amount)} is above the bank's EMI limit for this customer. The AI recommends {inr(eligible.amount)}.</Banner>
+      )}
+      {r.term_changes.length > 0 && (
+        <ul className="space-y-1.5 text-xs">
+          {r.term_changes.map((c, i) => (
+            <li key={i} className="rounded-md bg-surface px-2 py-1.5">
+              {c.by} ({ROLE_LABEL[c.role as Role] ?? c.role}) changed to {inr(c.after.amount)} · {(c.after.rate_bp / 100).toFixed(2)}% · {months(c.after.tenure_months)} — “{c.reason}” · {dateTimeIN(c.at)}
+            </li>
+          ))}
+        </ul>
+      )}
+      {facts && (
+        <div className="space-y-2">
+          <h3 className="text-sm font-semibold">Terms and conditions</h3>
+          <table className="w-full overflow-hidden rounded-xl border border-line bg-white text-sm">
+            <tbody>
+              {facts.conditions.map((x) => (
+                <tr key={x.title} className="border-t border-line first:border-t-0">
+                  <th scope="row" className="w-56 px-4 py-2.5 text-left align-top font-medium">{x.title}</th>
+                  <td className="px-4 py-2.5 text-ink-2">{x.text}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -64,7 +100,10 @@ export function DecisionTab({ app, reload }: TabProps) {
   const post = (path: string, body: Record<string, unknown>, ok: string) => run(() => api(`/applications/${app.id}/${path}`, { body: { expected_version: v, ...body } }), { ok, onDone: done })
   const cur = r.terms.current
   const approveBody = (reason?: string) => cur && { outcome: 'APPROVED', reason, terms: { amount: cur.amount, rate_bp: cur.rate_bp, tenure_months: cur.tenure_months } }
-  const overrideApprove = r.ai.recommendation === 'POTENTIALLY_INELIGIBLE'
+  const ineligible = r.ai.recommendation === 'POTENTIALLY_INELIGIBLE'
+  const lower = r.terms.eligible
+  const above = !!cur && !!lower && cur.source === 'REQUESTED' && Number(cur.amount) > Number(lower.amount)  // what was asked for is more than is recommended
+  const overrideApprove = ineligible || above
   const termsLine = cur ? `${inr(cur.amount)} at ${cur.rate_percent}% for ${months(cur.tenure_months)}, EMI ${inr(cur.emi)}` : ''
   const A = r.actions
 
@@ -76,8 +115,8 @@ export function DecisionTab({ app, reload }: TabProps) {
             <h2 className="section-head">For decision</h2>
             <StatusPill status={r.application.status} />
             <span className="text-xs text-muted-foreground">
-              {r.application.assigned_name ? `Assigned to ${r.application.assigned_name}` : 'Not assigned'}
-              {r.application.forwarded_by && ` · forwarded by ${r.application.forwarded_by} ${dateTimeIN(r.application.forwarded_at)}`}
+              {[r.application.assigned_name && `Assigned to ${r.application.assigned_name}`,
+                r.application.forwarded_by && `forwarded by ${r.application.forwarded_by} ${dateTimeIN(r.application.forwarded_at)}`].filter(Boolean).join(' · ')}
             </span>
           </div>
           {/* While the view re-reads (after any change), the actions wait, so nobody confirms against terms that just changed. */}
@@ -114,12 +153,18 @@ export function DecisionTab({ app, reload }: TabProps) {
                 label="Reason for declining" min={10} confirmLabel="Decline" destructive
                 onConfirm={(reason) => post('decision', { outcome: 'DECLINED', reason }, 'Declined')} />
             )}
+            {A.approve && above && lower && !ineligible && (
+              <ConfirmDialog trigger={<Button variant="outline"><CheckCircle2 /> Approve {inr(lower.amount)} instead</Button>} title="Approve the recommended loan"
+                body={<p>Approving <strong>{inr(lower.amount)} at {lower.rate_percent}% for {months(lower.tenure_months)}, EMI {inr(lower.emi)}</strong>, not the {inr(cur!.amount)} asked for.</p>}
+                confirmLabel="Approve" onConfirm={() => post('decision', { outcome: 'APPROVED', terms: { amount: lower.amount, rate_bp: lower.rate_bp, tenure_months: lower.tenure_months } },
+                  'Approved; the sanction pack is being prepared')} />
+            )}
             {A.approve && cur && (overrideApprove ? (
-              <ReasonDialog trigger={<Button><CheckCircle2 /> Approve</Button>} title="Approve against the AI recommendation"
-                description={`Approving ${termsLine}. The AI found the applicant potentially ineligible, so this is recorded as an override.`}
+              <ReasonDialog trigger={<Button><CheckCircle2 /> Approve {inr(cur.amount)}</Button>} title={ineligible ? 'Approve against the AI recommendation' : 'Approve more than the AI recommends'}
+                description={`Approving ${termsLine}. ${ineligible ? 'The AI found the applicant potentially ineligible, so this is recorded as an override.' : `The AI recommends ${inr(lower!.amount)}, so your reason is recorded.`}`}
                 label="Why approve?" min={10} confirmLabel="Approve" onConfirm={(reason) => post('decision', approveBody(reason)!, 'Approved; the sanction pack is being prepared')} />
             ) : (
-              <ConfirmDialog trigger={<Button><CheckCircle2 /> Approve</Button>} title="Approve the application"
+              <ConfirmDialog trigger={<Button><CheckCircle2 /> Approve {inr(cur.amount)}</Button>} title="Approve the application"
                 body={<><p>Approving <strong>{termsLine}</strong>.</p><p>The sanction letter, Key Facts Statement and EMI schedule are prepared next.</p></>}
                 confirmLabel="Approve" onConfirm={() => post('decision', approveBody()!, 'Approved; the sanction pack is being prepared')} />
             ))}
@@ -137,31 +182,7 @@ export function DecisionTab({ app, reload }: TabProps) {
         {A.approve && !cur && <Banner tone="watch">No eligible amount, so no terms to approve.</Banner>}
       </section>
 
-      <div className="grid grid-cols-2 gap-4">
-        <section className="card space-y-3">
-          <h2 className="section-head">AI recommendation</h2>
-          <AiPill recommendation={r.ai.recommendation} />
-          {r.ai.summary && <p className="text-sm leading-relaxed">{r.ai.summary}</p>}
-          {r.ai.reasons && r.ai.reasons.length > 0 && <ul className="list-disc space-y-1 pl-5 text-sm text-ink-2">{r.ai.reasons.map((x) => <li key={x}>{x}</li>)}</ul>}
-        </section>
-        <section className="card space-y-3">
-          <h2 className="section-head">Terms</h2>
-          <div className="grid grid-cols-3 gap-2">
-            <Terms label="Eligible (policy engine)" t={r.terms.eligible} />
-            <Terms label="Current (what approval would grant)" t={r.terms.current} />
-            <Terms label="Approved" t={r.terms.approved} />
-          </div>
-          {r.term_changes.length > 0 && (
-            <ul className="space-y-1.5 text-xs">
-              {r.term_changes.map((c, i) => (
-                <li key={i} className="rounded-md bg-surface px-2 py-1.5">
-                  {c.by} ({ROLE_LABEL[c.role as Role] ?? c.role}) changed to {inr(c.after.amount)} · {(c.after.rate_bp / 100).toFixed(2)}% · {months(c.after.tenure_months)} — “{c.reason}” · {dateTimeIN(c.at)}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      </div>
+      <KeyFacts r={r} />
 
       {r.decisions.length > 0 && (
         <section className="card space-y-2">

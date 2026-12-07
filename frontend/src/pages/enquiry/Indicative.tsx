@@ -1,54 +1,54 @@
 import { CheckCircle2, XCircle } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { EmiTable, emiOf } from '@/components/EmiTable'
 import { Figure, FiguresPanel } from '@/components/Figure'
 import { inr, months } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import type { Indicative as Est } from '@/lib/types'
 import { CreditScore } from '@/pages/enquiry/CreditScore'
 
-/** Can the customer pay it: income, the share of it that may go to EMIs (FOIR), what they already pay, and what is left. In red, why not. */
-function Affordability({ est }: { est: Est }) {
+export type Offer = { amount: number; tenure: number }
+
+/** The loan to go ahead with when the one asked for does not fit: the amount that fits its tenure or, when none does, the tenure that fits
+ *  the amount best. Null when the request fits, no loan is possible, or the income is not known. */
+function recommended(est: Est): Offer | null {
   const req = est.indicative_for_request
+  const asked = { amount: Number(est.requested.amount), tenure: est.requested.tenure_months }
+  if (!est.likely_eligible || est.indicative_max_amount == null) return null
+  if (req.emi_range && req.tenure_months) {
+    return Number(req.amount) === asked.amount && req.tenure_months === asked.tenure ? null : { amount: Number(req.amount), tenure: req.tenure_months }
+  }
+  const fits = Object.entries(est.indicative_by_tenure).map(([t, a]) => ({ tenure: Number(t), amount: Number(a) })).sort((x, y) => x.tenure - y.tenure)
+  const best = fits.find((f) => f.amount >= asked.amount) ?? fits.reduce<Offer | null>((b, f) => (!b || f.amount > b.amount ? f : b), null)
+  return best && best.amount > 0 ? { tenure: best.tenure, amount: Math.min(best.amount, asked.amount) } : null
+}
+
+/** Can the customer pay it: the loan asked for beside the one recommended, as the assessment will show it. In red, why not. */
+function Affordability({ est, onUse }: { est: Est; onUse?: (o: Offer) => void }) {
   const income = est.income_used ? Number(est.income_used) : null
   const foir = est.foir_limit_percent
   const paid = Number(est.existing_emis)
-  const limit = income !== null && foir ? (income * foir) / 100 : null
-  const left = limit === null ? null : limit - paid
-  // the table says these two; what else the estimate notes is kept (a low score, age, no score, an amount above the limit)
-  const notes = est.notes.filter((n) => !/^(Income read by AI|Existing EMIs of)/.test(n))
+  const rate = Number(est.rate_range_percent[1])
+  const left = income !== null && foir ? (income * foir) / 100 - paid : null
+  const offer = recommended(est)
+  // the table says these; what else the estimate notes is kept (a low score, age, no score)
+  const notes = est.notes.filter((n) => !/^(Income read by AI|Existing EMIs of|The requested )/.test(n))
   const stops = notes.filter((n) => /not eligible|^The minimum loan/.test(n))
   if (left !== null && left <= 0) stops.unshift(`EMIs are already ${left < 0 ? 'above' : 'at'} the ${foir}% limit (FOIR). No room for a new loan.`)
-  else if (left !== null && !req.emi_range && !stops.length) {
-    stops.push(est.likely_eligible
-      ? `The EMI is too high over ${months(req.tenure_months ?? 0)}. Try a longer tenure.` : `Only ${inr(left)} a month is left. Too little for the smallest loan.`)
-  }
-  const rows: [string, string, string?][] = [
-    ['Monthly income', income === null ? 'Not known yet' : inr(income)],
-    [`Most that can go to EMIs${foir ? ` (${foir}%)` : ''}`, limit === null ? '—' : inr(limit)],
-    ['EMIs already paid', inr(paid)],
-    ['Left for a new EMI', left === null ? '—' : left > 0 ? inr(left) : left < 0 ? `None, ${inr(-left)} over` : 'None', left === null ? '' : left > 0 ? 'text-good' : 'text-problem'],
-  ]
-  if (req.emi_range) rows.push(['EMI for this loan', inr(req.emi_range[1])])
+  else if (left !== null && !est.indicative_for_request.emi_range && !offer && !stops.length) stops.push(`Only ${inr(left)} a month is left. Too little for the smallest loan.`)
+  const option = (label: string, o: Offer) => ({ label, ...o, emi: emiOf(o.amount, rate, o.tenure) })
   return (
     <div className="card space-y-3">
       <p className="text-sm font-medium">Can they afford it?</p>
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="text-left text-xs text-muted-foreground"><th className="py-1 font-medium"><span className="sr-only">Item</span></th><th className="py-1 text-right font-medium">Per month</th></tr>
-        </thead>
-        <tbody>
-          {rows.map(([label, value, tone]) => (
-            <tr key={label} className={cn('border-t border-line', tone && 'font-semibold', tone)}>
-              <td className="py-2 pr-2">{label}</td>
-              <td className="py-2 text-right tabular-nums">{value}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <EmiTable income={income} paid={paid} limit={foir}
+        loans={[option('Requested', { amount: Number(est.requested.amount), tenure: est.requested.tenure_months }), ...(offer ? [option('Recommended', offer)] : [])]} />
       {stops.length > 0 ? (
         <div role="alert" className="flex items-start gap-2 rounded-xl border border-problem/30 bg-problem-bg px-3.5 py-2.5 text-sm text-problem">
           <XCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
           <div><p className="font-semibold">Loan not possible</p>{stops.map((n) => <p key={n}>{n}</p>)}</div>
         </div>
+      ) : offer ? (
+        onUse && <Button className="w-full" onClick={() => onUse(offer)}><CheckCircle2 /> Go ahead with {inr(offer.amount)} for {months(offer.tenure)}</Button>
       ) : left !== null && (
         <p className="flex items-center gap-2 text-sm font-medium text-good"><CheckCircle2 className="size-4" /> Within the {foir}% limit (FOIR)</p>
       )}
@@ -58,7 +58,9 @@ function Affordability({ est }: { est: Est }) {
 }
 
 /** The indicative check: never a decision. The formal assessment decides. */
-export function Indicative({ est, onRefreshCredit, refreshingCredit }: { est: Est; onRefreshCredit?: () => void; refreshingCredit?: boolean }) {
+export function Indicative({ est, onRefreshCredit, refreshingCredit, onUse }: {
+  est: Est; onRefreshCredit?: () => void; refreshingCredit?: boolean; onUse?: (o: Offer) => void
+}) {
   const req = est.indicative_for_request
   const [lo, hi] = est.rate_range_percent
   const oneRate = lo === hi
@@ -83,7 +85,7 @@ export function Indicative({ est, onRefreshCredit, refreshingCredit }: { est: Es
       <div className={cn('grid gap-4', est.credit !== undefined && 'grid-cols-2')}>
         {est.credit !== undefined && <CreditScore credit={est.credit} rateTable={est.rate_table} checkedOn={est.as_of} emis={est.existing_emis}
           onRefresh={onRefreshCredit} refreshing={refreshingCredit} />}
-        <Affordability est={est} />
+        <Affordability est={est} onUse={onUse} />
       </div>
     </section>
   )

@@ -123,20 +123,21 @@ def irr_monthly(net_received, payments: list[Decimal]) -> Decimal:
     return (lo + hi) / 2
 
 
-def kfs_figures(principal, rate_bp: int, months: int, first_due: date, *, fee_percent_bp: int, fee_min, fee_max, gst_percent: int) -> dict:
+def kfs_figures(principal, rate_bp: int, months: int, first_due: date, *, fee_percent_bp: int, fee_min, fee_max, gst_percent: int, stamp_duty=0) -> dict:
     """The numbers a Key Facts Statement needs, computed from the same schedule the borrower would follow."""
     p = money(principal)
     sched = schedule(p, rate_bp, months, first_due)
     payments = [row.payment for row in sched]
     fee = processing_fee(p, fee_percent_bp, fee_min, fee_max)
     gst = gst_on(fee, gst_percent)
-    net = p - fee - gst
+    duty = money(stamp_duty)
+    net = p - fee - gst - duty
     m = irr_monthly(net, payments)
     total_paid = sum(payments, D(0))
     return {
         "loan_amount": p, "tenure_months": len(sched), "interest_rate_bp": rate_bp, "emi": emi(p, rate_bp, months),
         "final_instalment": sched[-1].payment, "total_interest": total_paid - p, "total_payable_instalments": total_paid,
-        "processing_fee": fee, "gst_on_fee": gst, "upfront_charges": fee + gst, "net_disbursed": net,
+        "processing_fee": fee, "gst_on_fee": gst, "stamp_duty": duty, "upfront_charges": fee + gst + duty, "net_disbursed": net,
         "total_cost_of_credit": total_paid - net,
         "apr_percent": (m * 12 * 100).quantize(PAISE, ROUND_HALF_UP),
         "effective_annual_rate_percent": (((1 + m) ** 12 - 1) * 100).quantize(PAISE, ROUND_HALF_UP),

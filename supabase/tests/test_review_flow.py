@@ -62,6 +62,26 @@ def approve(c, aid, reason=None, terms=None):
     return c.post(f"/applications/{aid}/decision", json=body | ({"reason": reason} if reason else {}))
 
 
+def test_the_amount_asked_for_goes_ahead_with_a_reason_and_the_recommended_one_without(api, aw):  # noqa: F811
+    for choose in ("asked", "recommended"):
+        aid = claimed(api, aw)
+        am = api.as_(AM)
+        best = am.get(f"/applications/{aid}/review").json()["terms"]["eligible"]
+        aw["admin"].execute("UPDATE applications SET requested_amount = %s WHERE id = %s", (Decimal(best["amount"]) + 20000, aid))
+        t = am.get(f"/applications/{aid}/review").json()["terms"]
+        assert t["current"]["source"] == "REQUESTED" and Decimal(t["current"]["amount"]) == Decimal(best["amount"]) + 20000 == Decimal(t["facts"]["amount"])
+        a = am.get(f"/applications/{aid}").json()
+        assert a["loan"]["amount"] == t["facts"]["amount"] and a["loan"]["stamp_duty"] == "500.00" and a["risk"]["word"] == "Risky"
+        if choose == "recommended":
+            r = approve(am, aid, terms={k: best[k] for k in ("amount", "rate_bp", "tenure_months")})
+            assert r.status_code == 201 and r.json()["approved_terms"]["amount"] == best["amount"], r.text
+            continue
+        assert approve(am, aid).status_code == 422  # more than recommended: a reason is needed
+        r = approve(am, aid, "Rental income covers the difference.")
+        assert r.status_code == 201 and r.json()["approved_terms"]["amount"] == t["current"]["amount"], r.text
+        assert am.get(f"/applications/{aid}").json()["loan"]["approved"] is True
+
+
 def test_forward_queue_claim_and_approve_the_engines_terms(api, aw):  # noqa: F811
     aid = assessed(api, aw)
     lo = api.as_(LO)

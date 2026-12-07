@@ -15,7 +15,7 @@ import { can, useSession } from '@/lib/session'
 import { checkLoan } from '@/lib/enquiryForm'
 import { checkUpload } from '@/lib/upload'
 import { EMPLOYMENT } from '@/lib/documents'
-import { dateTimeIN } from '@/lib/format'
+import { dateTimeIN, inr, months } from '@/lib/format'
 import type { Enquiry } from '@/lib/types'
 import { Indicative } from '@/pages/enquiry/Indicative'
 import { DocumentFields, LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
@@ -196,7 +196,11 @@ function Detail() {
         setRechecking(true)
         await run(() => api(`/enquiries/${e.id}/credit-check`, { body: { expected_version: e.version } }), { ok: 'Credit score checked', onDone: reload })
         setRechecking(false)
-      } : undefined} />
+      } : undefined}
+        // once the documents' problems are settled: until then the figures rest on the lower income
+        onUse={editable && !unchecked ? (o) => run(() => api(`/enquiries/${e.id}`, { method: 'PATCH', body: { expected_version: e.version,
+          ...(o.amount !== Number(e.requested_amount) && { requested_amount: String(o.amount) }), ...(o.tenure !== e.requested_tenure_months && { requested_tenure_months: o.tenure }) } }),
+        { ok: `Request changed to ${inr(o.amount)} for ${months(o.tenure)}`, onDone: reload }) : undefined} />
 
       <DocumentsSummary e={e} />
 

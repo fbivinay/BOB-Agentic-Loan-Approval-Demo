@@ -66,8 +66,7 @@ function Detail() {
   const tabs = TABS.filter((t) => t.show(app, me))
   const current = tabs.find((t) => t.key === tab)
   if (!current) return <Navigate to={`/applications/${id}`} replace />
-  // the EMI of the approved loan once there is one, else of the loan asked for
-  const loan = [...app.terms].reverse().find((t) => t.kind === 'APPROVED') ?? app.terms.find((t) => t.kind === 'REQUESTED')
+  const loan = app.loan
 
   return (
     <div className="space-y-6">
@@ -84,7 +83,7 @@ function Detail() {
       />
       <FiguresPanel cols={3}>
         <Figure label="Requested" value={inr(app.requested.amount)} note={months(app.requested.tenure_months)} />
-        <Figure label="EMI" value={loan ? inr(loan.emi) : '—'} note={loan && `a month at ${loan.rate_percent}%${loan.kind === 'APPROVED' ? ` for the approved ${inr(loan.amount)}` : ''}`} />
+        <Figure label="EMI" value={loan ? inr(loan.emi) : '—'} note={loan && `a month at ${loan.rate_percent}%${loan.approved ? ` for the approved ${inr(loan.amount)}` : Number(loan.amount) !== Number(app.requested.amount) ? ` for ${inr(loan.amount)}` : ''}`} />
         <div className="grid" title={app.risk ? `${app.risk.why}. AI recommendation, human decides.` : undefined}>
           <Figure label="AI recommendation" value={app.risk?.word ?? '—'} tone={app.risk ? RISK_TONE[app.risk.word] : undefined} />
         </div>

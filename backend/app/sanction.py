@@ -15,7 +15,7 @@ service; a check refuses to render if a synthetic PAN appears anywhere in the da
 import hashlib
 import io
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from app.docproc import PAN_RE
@@ -51,7 +51,56 @@ def working_days_after(d: date, n: int) -> date:
     return d
 
 
+def rupees(x) -> str:
+    """For the screen: ₹1,30,000, with paise only when there are any."""
+    return inr(x).replace("Rs. ", "₹").removesuffix(".00")
+
+
+# Stamp duty on the loan agreement, taken from the loan with the fee. Demo assumption: the real duty differs by state. A loan approved
+# before it was introduced keeps the figures of the documents already issued to the customer.
+# ponytail: one flat amount in code; a rule set parameter by state if real duty is ever needed
+STAMP_DUTY, STAMP_DUTY_FROM = 500, datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
+
+
 # ---------------------------------------------------------------- data
+def charges(rs, segment: str, approved_at: datetime | None = None) -> dict:
+    p = lambda name: rs.param(name, segment).value  # noqa: E731
+    return {"processing_bp": p("fees.processing_bp"), "processing_min": p("fees.processing_min"), "processing_max": p("fees.processing_max"),
+            "gst_percent": p("fees.gst_percent"), "penal_percent_pa": p("fees.penal_interest_percent_pa"),
+            "prepayment_percent": p("fees.prepayment_charge_percent"), "cooling_off_days": p("kfs.cooling_off_days"),
+            "stamp_duty": STAMP_DUTY if approved_at is None or approved_at >= STAMP_DUTY_FROM else 0}
+
+
+def kfs(terms: dict, c: dict, first_due: date) -> dict:
+    return finance.kfs_figures(terms["amount"], terms["rate_bp"], terms["tenure_months"], first_due, fee_percent_bp=c["processing_bp"],
+                               fee_min=c["processing_min"], fee_max=c["processing_max"], gst_percent=c["gst_percent"], stamp_duty=c["stamp_duty"])
+
+
+def key_facts(terms: dict, c: dict, today: date) -> dict:
+    """The loan's figures and its main terms and conditions in plain words, for the summary and decision pages. The same charges and arithmetic as the
+    KFS, and in short what render_terms sets out in full."""
+    f = kfs(terms, c, finance.add_months(today, 1))
+    return {"amount": str(f["loan_amount"]), "rate_percent": f"{D(terms['rate_bp']) / 100:.2f}", "tenure_months": terms["tenure_months"], "emi": str(f["emi"]),
+            "processing_fee": str(f["processing_fee"]), "gst_on_fee": str(f["gst_on_fee"]), "stamp_duty": str(f["stamp_duty"]), "total_interest": str(f["total_interest"]), "total_payable": str(f["total_payable_instalments"]), "upfront_charges": str(f["upfront_charges"]),
+            "net_disbursed": str(f["net_disbursed"]),
+            "conditions": [{"title": t, "text": x} for t, x in (
+                ("Loan type", "Personal loan, unsecured: nothing is pledged."),
+                ("Rate type", "Fixed, not floating. The rate and the EMI stay the same for the whole loan."),
+                ("Interest method", "Reducing balance. Interest is charged only on the amount still owed."),
+                ("Yearly cost with fees (APR)", f"{f['apr_percent']}%"),
+                ("Processing fee", f"{rupees(f['processing_fee'])} ({D(c['processing_bp']) / 100:.2f}%, minimum {rupees(c['processing_min'])}, maximum {rupees(c['processing_max'])}) "
+                                   f"plus {c['gst_percent']}% GST of {rupees(f['gst_on_fee'])}. Taken from the loan when it is paid out."),
+                *([("Stamp duty", f"{rupees(f['stamp_duty'])} (estimate; it differs by state). Taken from the loan when it is paid out.")] if f["stamp_duty"] else []),
+                ("Repayment", f"{terms['tenure_months']} monthly EMIs by NACH mandate or standing instruction. The first is due one month after the loan is paid out."),
+                ("Late payment", f"{c['penal_percent_pa']}% a year on the overdue EMI only, for the days it is late. No interest is added on this charge."),
+                ("Paying early", "Allowed at any time, in part or in full. " + (f"Charge: {c['prepayment_percent']}% of the amount prepaid." if c["prepayment_percent"] else "No charge.")),
+                ("Cooling-off period", f"{c['cooling_off_days']} days after the loan is paid out. The customer can return it by paying the principal and the interest and "
+                                       "charges for those days (proportionate APR), with no penalty."),
+                ("Use of the loan", "Personal needs only. Not for speculation, the stock market or anything illegal, or to repay another lender unless the sanction letter allows it."),
+                ("Missed EMIs", "Reported to the credit bureaus. Unpaid for more than 90 days, the loan becomes a non-performing asset (NPA)."),
+            )]}
+
+
 def pack_data(conn, app_id, today: date) -> dict:
     a = conn.execute("SELECT ap.*, a.full_name, a.address_line, a.city, a.state, a.pincode, a.email, a.employment_type FROM applications ap "
                      "JOIN applicants a ON a.id = ap.applicant_id WHERE ap.id = %s", (app_id,)).fetchone()
@@ -64,10 +113,8 @@ def pack_data(conn, app_id, today: date) -> dict:
     rs = ruleset.validate(rs_row["content"])
     run = conn.execute("SELECT output FROM agent_runs WHERE id = %s", (a["ai_recommendation_run_id"],)).fetchone()
     segment = run["output"]["segment"]
-    p = lambda name: rs.param(name, segment)  # noqa: E731
     first_due = finance.add_months(today, 1)  # illustrative: disbursement assumed on the sanction date; fixed at disbursement
-    fig = finance.kfs_figures(terms["amount"], terms["rate_bp"], terms["tenure_months"], first_due, fee_percent_bp=p("fees.processing_bp").value,
-                              fee_min=p("fees.processing_min").value, fee_max=p("fees.processing_max").value, gst_percent=p("fees.gst_percent").value)
+    fig = kfs(terms, charges(rs, segment, terms["created_at"]), first_due)
     sched = finance.schedule(terms["amount"], terms["rate_bp"], terms["tenure_months"], first_due)
     d = {
         "reference": a["reference"], "sanction_no": f"SL-{a['reference'][4:]}", "proposal_no": f"KFS-{a['reference'][4:]}", "date": today,
@@ -76,9 +123,7 @@ def pack_data(conn, app_id, today: date) -> dict:
         "approver": {"name": decision["approver"], "role": decision["decided_by_role"].replace("_", " ").title(), "decided_at": decision["decided_at"].date()},
         "terms": {"amount": D(terms["amount"]), "rate_bp": terms["rate_bp"], "tenure_months": terms["tenure_months"]},
         "figures": fig, "schedule": sched, "policy": rs.identity,
-        "charges": {"processing_bp": p("fees.processing_bp").value, "processing_min": p("fees.processing_min").value, "processing_max": p("fees.processing_max").value,
-                    "gst_percent": p("fees.gst_percent").value, "penal_percent_pa": p("fees.penal_interest_percent_pa").value,
-                    "prepayment_percent": p("fees.prepayment_charge_percent").value, "cooling_off_days": p("kfs.cooling_off_days").value},
+        "charges": charges(rs, segment, terms["created_at"]),
         "terms_id": terms["id"], "policy_rule_set_id": a["policy_rule_set_id"],
     }
     return d
@@ -157,7 +202,7 @@ def _charges_text(d) -> dict:
     c, f = d["charges"], d["figures"]
     return {
         "processing": f"{D(c['processing_bp']) / 100:.2f}% of the loan amount (minimum {inr(c['processing_min'])}, maximum {inr(c['processing_max'])}), plus GST at "
-                      f"{c['gst_percent']}%: {inr(f['processing_fee'])} + {inr(f['gst_on_fee'])} GST = {inr(f['upfront_charges'])}, deducted at disbursement",
+                      f"{c['gst_percent']}%: {inr(f['processing_fee'])} + {inr(f['gst_on_fee'])} GST = {inr(f['processing_fee'] + f['gst_on_fee'])}, deducted at disbursement",
         "penal": f"{c['penal_percent_pa']}% per annum on the overdue instalment amount only, for the days it remains overdue. Levied as penal charges, not as "
                  "interest added to the rate; never capitalised (no interest on penal charges) and no further penal charges on unpaid penal charges",
         "prepayment": "Nil" if not c["prepayment_percent"] else f"{c['prepayment_percent']}% of the principal prepaid",
@@ -181,7 +226,8 @@ def render_sanction_letter(d: dict) -> bytes:
     rows = [["Term", "Details"],
             ["Sanctioned amount", inr(t["amount"])], ["Rate of interest", f"{_pct(t['rate_bp'])}, fixed for the tenure"],
             ["Tenure", f"{t['tenure_months']} months"], ["EMI", f"{inr(f['emi'])} per month ({f['tenure_months']} instalments; last instalment {inr(f['final_instalment'])})"],
-            ["Processing fee", Paragraph(ch["processing"], s["cell"])], ["Net amount to be disbursed", inr(f["net_disbursed"])],
+            ["Processing fee", Paragraph(ch["processing"], s["cell"])],
+            *([["Stamp duty", f"{inr(f['stamp_duty'])}, deducted at disbursement"]] if f["stamp_duty"] else []), ["Net amount to be disbursed", inr(f["net_disbursed"])],
             ["Annual Percentage Rate (APR)", f"{f['apr_percent']}% (all charges included; see the KFS)"],
             ["Penal charges", Paragraph(ch["penal"], s["cell"])], ["Prepayment / foreclosure", ch["prepayment"]],
             ["Cooling-off period", Paragraph(ch["cooling_off"], s["cell"])]]
@@ -227,8 +273,8 @@ def render_kfs(d: dict) -> bytes:
             ["6", "Instalment details", cell(f"Equated monthly instalments (EMI): {f['tenure_months']} of {inr(f['emi'])} (last instalment {inr(f['final_instalment'])}); "
                                              f"repayment starts one month after disbursement (illustrated from {f['first_instalment_date']:%d %b %Y})")],
             ["7", "Interest rate and type", f"{_pct(t['rate_bp'])}, fixed"],
-            ["8", "Fees / charges payable", cell(f"A. To the lender: processing fee {inr(f['processing_fee'])} + GST {inr(f['gst_on_fee'])} = {inr(f['upfront_charges'])} "
-                                                 "(one time, deducted at disbursement). B. To third parties through the lender: none")],
+            ["8", "Fees / charges payable", cell(f"A. To the lender: processing fee {inr(f['processing_fee'])} + GST {inr(f['gst_on_fee'])} = {inr(f['processing_fee'] + f['gst_on_fee'])} "
+                                                 f"(one time, deducted at disbursement). B. To third parties through the lender: {'stamp duty ' + inr(f['stamp_duty']) if f['stamp_duty'] else 'none'}")],
             ["9", "Annual Percentage Rate (APR)", f"{f['apr_percent']}%"],
             ["10", "Contingent charges", cell(f"Penal charges: {ch['penal']}. Prepayment / foreclosure: {ch['prepayment']}.")]]
     story += [_table(rows, [24, 150, 349]), Paragraph("Part 2 - Other qualitative information", s["h2"])]
@@ -247,7 +293,7 @@ def render_kfs(d: dict) -> bytes:
             ["1", "Sanctioned loan amount", inr(t["amount"])], ["2", "Loan term", f"{t['tenure_months']} months, {f['tenure_months']} monthly EMIs of {inr(f['emi'])}"],
             ["3", "Interest rate type", "Fixed"], ["4", "Rate of interest", _pct(t["rate_bp"])],
             ["5", "Total interest over the tenor", inr(f["total_interest"])], ["6", "Fees / charges payable", inr(f["upfront_charges"])],
-            ["6A", "Payable to the lender", inr(f["upfront_charges"])], ["6B", "Payable to third parties through the lender", inr(0)],
+            ["6A", "Payable to the lender", inr(f["processing_fee"] + f["gst_on_fee"])], ["6B", "Payable to third parties through the lender", inr(f["stamp_duty"])],
             ["7", "Net disbursed amount (1 - 6)", inr(f["net_disbursed"])], ["8", "Total amount to be paid by the borrower (1 + 5)", inr(t["amount"] + f["total_interest"])],
             ["9", "Annual Percentage Rate", cell(f"{f['apr_percent']}% - computed on the net disbursed amount using the IRR approach and the reducing balance method")],
             ["10", "Schedule of disbursement", "Single disbursement"], ["11", "Due date of instalments", f"Monthly, from {f['first_instalment_date']:%d %b %Y} (illustrative)"]]
@@ -282,7 +328,7 @@ def render_terms(d: dict) -> bytes:
         ("Purpose", "The loan is for personal consumption. It may not be used for speculative purposes, investment in capital markets, any activity prohibited by "
          "law, or to repay a loan from another lender unless the sanction letter says so."),
         ("Disbursement", "The loan is disbursed in a single amount to the Borrower's own bank account, never in cash or to a third party, after the conditions in "
-         "the sanction letter are met. The processing fee and GST stated in the KFS are deducted at disbursement."),
+         "the sanction letter are met. The fees and charges stated in the KFS are deducted at disbursement."),
         ("Interest", f"Interest is charged at {_pct(t['rate_bp'])}, fixed for the tenure, on the reducing principal balance, computed daily on the outstanding "
          "amount and applied monthly. The Annual Percentage Rate (APR) in the KFS includes every charge payable to the lender."),
         ("Repayment", f"The loan is repaid in {t['tenure_months']} equated monthly instalments (EMIs) as in the EMI schedule, through the NACH mandate or standing "

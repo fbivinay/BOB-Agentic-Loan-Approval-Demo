@@ -230,9 +230,10 @@ export function DocumentsTab({ app, reload }: TabProps) {
         <div className="text-sm">
           <h2 className="section-head">Documents</h2>
           <p className="text-muted-foreground">
-            The AI verifies a document that matches the application. {waiting > 0
+            {waiting > 0
               ? `${waiting} document${waiting === 1 ? ' needs' : 's need'} a person: check it and use Verify and pass, or Reject.`
-              : 'Nothing is waiting for a person.'}
+              : canAttest ? 'All required documents are verified. Press Attest documents complete to continue.'
+                : live.length > 0 && live.every((d) => d.status === 'VERIFIED') ? 'Every uploaded document is verified.' : 'The AI checks each document as it is uploaded.'}
           </p>
         </div>
         {canAttest && (

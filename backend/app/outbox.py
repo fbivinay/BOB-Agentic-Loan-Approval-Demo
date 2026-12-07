@@ -138,7 +138,7 @@ def disbursement_email(name: str, reference: str, x: dict, d: dict, released, in
     sched = finance.schedule(t["amount"], t["rate_bp"], t["tenure_months"], x["first_emi_date"])
     cooling_until = released + timedelta(days=int(d["charges"]["cooling_off_days"]))
     lines = [("Loan account number", x["loan_account_number"]), ("Reference", x["simulated_reference"]), ("Sanctioned amount", inr(t["amount"])),
-             ("Processing fee and GST deducted", inr(f["upfront_charges"])), ("Net amount credited (simulated)", inr(x["net_amount"])),
+             ("Fees and charges deducted", inr(f["upfront_charges"])), ("Net amount credited (simulated)", inr(x["net_amount"])),
              ("EMI", f"{inr(f['emi'])} x {len(sched)} (last {inr(sched[-1].payment)})"), ("First EMI due", f"{sched[0].due_date:%d %b %Y}"),
              ("Last EMI due", f"{sched[-1].due_date:%d %b %Y}"), ("Rate of interest", f"{t['rate_bp'] / 100:.2f}% per annum, fixed"),
              ("APR", f"{f['apr_percent']}%")]

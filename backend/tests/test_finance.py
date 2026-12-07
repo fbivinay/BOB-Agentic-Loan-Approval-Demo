@@ -122,6 +122,8 @@ def test_kfs_figures_are_consistent_and_labelled():
     k = f.kfs_figures(450000, 1250, 36, START, **FEES)
     assert k["loan_amount"] - k["upfront_charges"] == k["net_disbursed"]
     assert k["total_interest"] == k["total_payable_instalments"] - k["loan_amount"]
+    duty = f.kfs_figures(450000, 1250, 36, START, **FEES, stamp_duty=500)  # comes out of what is paid to the customer, not onto the loan
+    assert duty["net_disbursed"] == k["net_disbursed"] - 500 and duty["emi"] == k["emi"] and duty["apr_percent"] > k["apr_percent"]
     assert k["first_instalment_date"] == START and k["last_instalment_date"] == date(2029, 11, 5)
     assert "Not a loan offer" in k["disclaimer"] or "not a loan offer" in k["disclaimer"].lower()
     assert "IRR" in k["apr_convention"]

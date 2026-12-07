@@ -113,6 +113,7 @@ export type Application = {
   requested: { amount: string; tenure_months: number }
   declared: { monthly_net: string | null; other_lender_emi: string | null; credit_history: string | null }
   terms: { kind: string; amount: string; rate_percent: string; tenure_months: number; emi: string }[]
+  loan: (KeyFacts & { approved: boolean }) | null // the loan going ahead: as approved, else as asked for (or as a Branch Manager changed it)
   risk: { word: 'Good' | 'Moderate' | 'Risky'; why: string } | null
   intake: { completed: boolean; completed_at: string | null; missing_details: string[] }
   income_credited_here: boolean
@@ -190,12 +191,15 @@ export type Assessment = {
 
 export type TermsView = { amount: string; rate_bp: number; rate_percent: string; tenure_months: number; emi: string; source: string | null }
 
+export type KeyFacts = { amount: string; rate_percent: string; tenure_months: number; emi: string; processing_fee: string; gst_on_fee: string; stamp_duty: string
+  total_interest: string; total_payable: string; upfront_charges: string; net_disbursed: string; conditions: { title: string; text: string }[] }
+
 export type ReviewView = {
   application: { id: string; reference: string; status: AppStatus; version: number; applicant: string; relationship: string; employment_type: string
     requested_amount: string; requested_tenure_months: number; assigned_to: string | null; assigned_name: string | null; forwarded_by: string | null; forwarded_at: string | null
     referral: { to_role: string; note: string | null; by: string | null; at: string | null } | null }
   ai: { recommendation: string | null; label: string; summary: string | null; points: string[] | null; reasons: string[] | null; policy: string | null; disclaimer: string | null }
-  terms: { eligible: TermsView | null; current: TermsView | null; approved: TermsView | null; limits: Record<string, string>; label: string }
+  terms: { eligible: TermsView | null; current: TermsView | null; approved: TermsView | null; facts: KeyFacts | null; limits: Record<string, string>; label: string }
   term_changes: { by: string | null; role: string; reason: string; before: Record<string, unknown>; after: { amount: string; rate_bp: number; tenure_months: number }; at: string }[]
   decisions: { id: string; outcome: string; by: string | null; role: string; reason: string | null; ai_recommendation: string | null; is_override: boolean; at: string }[]
   history: { event: string; actor_type: string; by: string | null; role: string | null; from: string | null; to: string | null; reason: string | null; at: string }[]

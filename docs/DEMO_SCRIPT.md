@@ -15,7 +15,7 @@ Sign-ins are the three one-click demo accounts: Loan Officer, Assistant Manager,
 | 3 | Convert it, complete intake (the checklist is frozen from the active rule set), and upload the documents. | `POST /enquiries/{id}/convert`, `POST /applications/{id}/intake/complete`, `PUT /applications/{id}/documents` |
 | 4 | Open a processed document: page text beside the fields, each with its method and quote. Confirm a flagged value. | `GET .../documents/{doc}/review`, `PATCH .../fields`, `POST .../verify` |
 | 5 | A name variant opens a discrepancy. Resolve it with a note, then attest. | `GET .../discrepancies`, `POST .../resolve`, `POST .../documents/attest` |
-| 6 | The assessment arrives: recommendation, the 15 rules, evidence sources, policy citations and agent steps. Forward it with a note. | `GET /applications/{id}/assessment`, `POST .../forward` |
+| 6 | The assessment arrives: CIBIL meter, the EMI table, key facts, what the AI did in six steps, and the 15 rules. Forward it with a note. | `GET /applications/{id}/assessment`, `POST .../forward` |
 | 7 | After approval: the sanction pack and the approval email. Record the customer's acceptance and the checklist. | `GET .../sanction-pack`, `POST .../disbursement/acceptance`, `POST .../disbursement/checklist` |
 
 ## 2. Assistant Manager (about 4 minutes)
@@ -46,7 +46,7 @@ Sign-ins are the three one-click demo accounts: Loan Officer, Assistant Manager,
 |---|---|
 | 0:00–0:30 | The problem and the approach: lakehouse first, then agents that recommend while people decide. The architecture diagram. |
 | 0:30–1:30 | Loan Officer: customer search, enquiry, upload, extraction with quotes, a discrepancy, attestation. |
-| 1:30–2:30 | The assessment: rule results, a thin-file or new-to-credit case where the score is skipped and not failed, policy citations, the explanation. |
+| 1:30–2:30 | The assessment: rule results, a thin-file or new-to-credit case where the score is skipped and not failed, the recommended loan beside the one requested. |
 | 2:30–3:30 | Assistant Manager: claim, approve exact terms, then the sanction letter, KFS (APR) and email. Show an override attempt without a reason being refused. |
 | 3:30–4:15 | Simulated disbursement after approval, and the confirmation email. |
 | 4:15–5:00 | The public Policy page: a monitor finding from the real Bank of Baroda page, applied automatically because the golden cases passed. Analytics. Close on "AI recommends, humans decide, everything is audited". |

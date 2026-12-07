@@ -28,6 +28,9 @@ def test_assistant_manager_refers_a_file_to_the_branch_manager_who_adjusts_and_d
 
     v = am.get(f"/applications/{aid}/review").json()
     assert v["application"]["referral"]["note"] == NOTE and v["application"]["referral"]["by"] == "Test ASSISTANT_MANAGER"
+    f, loan = v["terms"]["facts"], float(v["terms"]["current"]["amount"])  # the loan's figures and conditions, before anyone approves it
+    assert float(f["net_disbursed"]) + float(f["upfront_charges"]) == loan and float(f["total_payable"]) == loan + float(f["total_interest"])
+    assert f["conditions"][1]["text"].startswith("Fixed, not floating") and f["conditions"][2]["text"].startswith("Reducing balance")
     assert v["application"]["forwarded_by"] == "Test LOAN_OFFICER"  # the original forwarder stays on record
     assert v["application"]["assigned_to"] is None and v["actions"]["claim"] is False  # it is for the Branch Manager now
     assert any(h["event"] == "REFERRED_TO_BRANCH_MANAGER" and h["reason"] == NOTE for h in v["history"])

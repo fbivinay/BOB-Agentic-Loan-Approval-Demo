@@ -20,7 +20,7 @@ application_terms_guard, app_transition), records the AI snapshot and override f
 """
 
 import json
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -28,12 +28,12 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from app import jobs
+from app import jobs, sanction
 from app.auth import Staff, require_permission
 from app.db import get_conn, staff_tx
-from app.policy import finance
-from app.routers.applications import APP_SQL, found, load
-from app.routers.enquiries import in_period
+from app.policy import finance, ruleset
+from app.routers.applications import APP_SQL, ELIGIBLE_SQL, LATEST_CHANGE_SQL, found, load, terms_from
+from app.routers.enquiries import get_today, in_period
 
 router = APIRouter(tags=["review"])
 REVIEW_STATUSES = ("FORWARDED", "UNDER_REVIEW", "RECONSIDERATION")
@@ -69,25 +69,13 @@ class Decision(Versioned):
 
 
 # ---------------------------------------------------------------- helpers
-LATEST_CHANGE_SQL = "SELECT id, after_terms, changed_at FROM term_changes WHERE application_id = %s ORDER BY changed_at DESC, id DESC LIMIT 1"
-ELIGIBLE_SQL = "SELECT amount, rate_bp, tenure_months FROM application_terms WHERE application_id = %s AND kind = 'ELIGIBLE' ORDER BY seq DESC LIMIT 1"
 PROCESSED_SQL = "SELECT processed_by(%s, %s) AS p"
 
 
 def current_terms(conn, app_id) -> dict | None:
-    """The terms a decision would approve: the latest Branch Manager adjustment, else the engine's eligible terms."""
+    """The terms a decision would approve: the latest Branch Manager adjustment, else the loan the customer asked for (terms_from)."""
     change = conn.execute(LATEST_CHANGE_SQL, (app_id,)).fetchone()
     return terms_from(change, None if change else conn.execute(ELIGIBLE_SQL, (app_id,)).fetchone())
-
-
-def terms_from(change: dict | None, e: dict | None) -> dict | None:
-    if change:
-        t = change["after_terms"]
-        return {"amount": Decimal(str(t["amount"])), "rate_bp": int(t["rate_bp"]), "tenure_months": int(t["tenure_months"]), "source": "TERM_CHANGE",
-                "term_change_id": change["id"]}
-    if e:
-        return {"amount": e["amount"], "rate_bp": e["rate_bp"], "tenure_months": e["tenure_months"], "source": "ELIGIBLE", "term_change_id": None}
-    return None
 
 
 def terms_view(t: dict | None) -> dict | None:
@@ -248,8 +236,13 @@ def decide(app_id: UUID, body: Decision, background: BackgroundTasks, staff: Sta
         terms = current_terms(conn, app_id)
         if terms is None:
             raise HTTPException(422, "There are no terms to approve: the engine found no eligible amount. A Branch Manager sets terms (with a reason) first.")
+        eligible = conn.execute(ELIGIBLE_SQL, (app_id,)).fetchone()
+        if body.terms and eligible and not terms["term_change_id"] and same_terms(eligible, body.terms):  # the reviewer chose the recommended loan instead
+            terms = dict(eligible) | {"source": "ELIGIBLE", "term_change_id": None}
         if body.terms is None or not same_terms(terms, body.terms):
             raise HTTPException(409, "The terms changed since you opened the application. Reload, check the current terms and approve again.")
+        if eligible and terms["amount"] > eligible["amount"] and not terms["term_change_id"] and len(reason or "") < 10:
+            raise HTTPException(422, "This is more than the recommended amount: give a reason of at least 10 characters")
     elif body.terms is not None:
         raise HTTPException(422, "Terms are given only when approving")
     with staff_tx(conn, staff.user_id, staff.role):
@@ -271,13 +264,13 @@ def decide(app_id: UUID, body: Decision, background: BackgroundTasks, staff: Sta
 
 # ---------------------------------------------------------------- review view
 @router.get("/applications/{app_id}/review")
-def review_view(app_id: UUID, staff: Staff = Depends(require_permission("application.view")), conn=Depends(get_conn)):
+def review_view(app_id: UUID, staff: Staff = Depends(require_permission("application.view")), conn=Depends(get_conn), today: date = Depends(get_today)):
     with conn.pipeline():  # every read in one round trip to the database: sent together, then read once the block ends
         a = conn.execute(APP_SQL, (app_id,))
         run = conn.execute("SELECT output FROM agent_runs WHERE id = (SELECT ai_recommendation_run_id FROM applications WHERE id = %s)", (app_id,))
         people = conn.execute("SELECT user_id, full_name FROM staff_profiles")
         eligible = conn.execute(ELIGIBLE_SQL, (app_id,))
-        approved = conn.execute("SELECT amount, rate_bp, tenure_months FROM application_terms WHERE application_id = %s AND kind = 'APPROVED' "
+        approved = conn.execute("SELECT amount, rate_bp, tenure_months, created_at FROM application_terms WHERE application_id = %s AND kind = 'APPROVED' "
                                 "ORDER BY created_at DESC LIMIT 1", (app_id,))
         changes = conn.execute("SELECT changed_by, changed_by_role, reason, before_terms, after_terms, changed_at FROM term_changes WHERE application_id = %s "
                                "ORDER BY changed_at", (app_id,))
@@ -290,11 +283,15 @@ def review_view(app_id: UUID, staff: Staff = Depends(require_permission("applica
         change = conn.execute(LATEST_CHANGE_SQL, (app_id,))
         own = conn.execute(PROCESSED_SQL, (app_id, staff.user_id))
         free_bm = conn.execute("SELECT free_branch_manager_for(%s) AS f", (app_id,))
+        rules = conn.execute("SELECT r.content FROM policy_rule_sets r JOIN applications ap ON ap.policy_rule_set_id = r.id WHERE ap.id = %s", (app_id,))
     a, run = found(a.fetchone()), run.fetchone()
     out = (run or {}).get("output") or {}
     people = {r["user_id"]: r["full_name"] for r in people.fetchall()}
     eligible, approved, changes, decisions, events = eligible.fetchone(), approved.fetchone(), changes.fetchall(), decisions.fetchall(), events.fetchall()
     limits = {r["key"]: str(r["value"]) for r in limits.fetchall()}
+    current, rules = terms_from(change.fetchone(), eligible), rules.fetchone()
+    loan = approved or current  # the loan as approved, else as approval would grant it, under the rules it was assessed on
+    facts = sanction.key_facts(loan, sanction.charges(ruleset.validate(rules["content"]), out["segment"], approved and approved["created_at"]), today) if loan and rules and out.get("segment") else None
     return {
         "application": {"id": str(a["id"]), "reference": a["reference"], "status": a["status"], "version": a["version"], "applicant": a["full_name"],
                         "relationship": a["bank_relationship"], "employment_type": a["employment_type"], "requested_amount": str(a["requested_amount"]),
@@ -306,8 +303,8 @@ def review_view(app_id: UUID, staff: Staff = Depends(require_permission("applica
         "ai": {"recommendation": a["ai_recommendation"], "label": "AI recommendation, human decides.", "summary": (out.get("summary") or {}).get("text"),
                "points": (out.get("summary") or {}).get("points"), "reasons": (out.get("assessment") or {}).get("reasons"), "policy": out.get("policy"),
                "disclaimer": out.get("disclaimer")},
-        "terms": {"eligible": terms_view(dict(eligible) | {"source": "ELIGIBLE"}) if eligible else None, "current": terms_view(terms_from(change.fetchone(), eligible)),
-                  "approved": terms_view(dict(approved) | {"source": "APPROVED"}) if approved else None, "limits": limits, "label": DEMO_LABEL},
+        "terms": {"eligible": terms_view(dict(eligible) | {"source": "ELIGIBLE"}) if eligible else None, "current": terms_view(current),
+                  "approved": terms_view(dict(approved) | {"source": "APPROVED"}) if approved else None, "facts": facts, "limits": limits, "label": DEMO_LABEL},
         "term_changes": [{"by": people.get(c["changed_by"]), "role": c["changed_by_role"], "reason": c["reason"], "before": c["before_terms"], "after": c["after_terms"],
                           "at": c["changed_at"].isoformat()} for c in changes],
         "decisions": [{"id": str(d["id"]), "outcome": d["outcome"], "by": people.get(d["decided_by"]), "role": d["decided_by_role"], "reason": d["reason"],

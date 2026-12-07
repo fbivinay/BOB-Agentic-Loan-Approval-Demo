@@ -30,9 +30,9 @@ from app.config import settings
 from app.db import get_conn, staff_tx
 from app.lakehouse import get_lakehouse
 from app import income_proof
-from app.policy import engine, finance, indicative
+from app.policy import engine, finance, indicative, ruleset
 from app.routers.enquiries import LIST_LIMIT, active_rule_set, in_period, bank_facts, get_today
-from app.sanction import inr
+from app.sanction import charges, key_facts, rupees
 from app.storage import MAX_BYTES, get_storage, sniff
 
 router = APIRouter(tags=["applications"])
@@ -141,16 +141,43 @@ def doc_view(d: dict) -> dict:
             "withdrawn_reason": d["withdrawn_reason"], "auto_verified": bool(d.get("auto_verified")), "processing_note": d.get("processing_note")}
 
 
+LATEST_CHANGE_SQL = "SELECT id, after_terms, changed_at FROM term_changes WHERE application_id = %s ORDER BY changed_at DESC, id DESC LIMIT 1"
+# the engine's terms, with the amount asked for beside them (never above the scheme's largest loan)
+ELIGIBLE_SQL = ("SELECT t.amount, t.rate_bp, t.tenure_months, least(ap.requested_amount, (r.content #>> '{parameters,loan.max_amount,value}')::numeric) AS asked "
+                "FROM application_terms t JOIN applications ap ON ap.id = t.application_id LEFT JOIN policy_rule_sets r ON r.id = t.policy_rule_set_id "
+                "WHERE t.application_id = %s AND t.kind = 'ELIGIBLE' ORDER BY t.seq DESC LIMIT 1")
+
+
+def terms_from(change: dict | None, e: dict | None) -> dict | None:
+    """The loan that goes ahead: a Branch Manager's change of terms, else the amount the customer asked for at the assessed rate. None when
+    the engine found no loan possible."""
+    if change:
+        t = change["after_terms"]
+        return {"amount": Decimal(str(t["amount"])), "rate_bp": int(t["rate_bp"]), "tenure_months": int(t["tenure_months"]), "source": "TERM_CHANGE",
+                "term_change_id": change["id"]}
+    if e:
+        return {"amount": e["asked"], "rate_bp": e["rate_bp"], "tenure_months": e["tenure_months"], "source": "ELIGIBLE" if e["asked"] == e["amount"] else "REQUESTED",
+                "term_change_id": None}
+    return None
+
+
 def view(conn, row: dict) -> dict:
     record = kyc.record_query(row)
     with conn.pipeline():  # the four reads in one round trip to the database: sent together, then read once the block ends
         docs = conn.execute("SELECT * FROM documents WHERE application_id = %s ORDER BY uploaded_at", (row["id"],))
         terms = conn.execute("SELECT kind, amount, rate_bp, tenure_months, created_at FROM application_terms WHERE application_id = %s ORDER BY created_at",
                              (row["id"],))
+        change, eligible = conn.execute(LATEST_CHANGE_SQL, (row["id"],)), conn.execute(ELIGIBLE_SQL, (row["id"],))
+        # the rules it was assessed under, or today's before that
+        rules = conn.execute("SELECT content FROM policy_rule_sets WHERE id = %s OR (%s::uuid IS NULL AND status = 'ACTIVE')", (row["policy_rule_set_id"], row["policy_rule_set_id"]))
         profile = conn.execute(*record) if record else None
         kyc_docs = conn.execute(*kyc.current_documents_query(record)) if record else None
     docs, terms = docs.fetchall(), terms.fetchall()
-    p = profile.fetchone() if profile else None
+    p, rules = profile.fetchone() if profile else None, rules.fetchone()
+    last = lambda kind: next((t for t in reversed(terms) if t["kind"] == kind), None)  # noqa: E731
+    approved = last("APPROVED")
+    loan = approved or terms_from(change.fetchone(), eligible.fetchone()) or last("REQUESTED")
+    fees = charges(ruleset.validate(rules["content"]), f"{row['bank_relationship']}_EST", approved and approved["created_at"]) if loan and rules else None
     return {
         "id": str(row["id"]), "reference": row["reference"], "status": row["status"], "version": row["version"], "enquiry_reference": row["enquiry_reference"],
         "applicant": {k: (str(row[k]) if isinstance(row[k], date) else row[k]) for k in ("customer_id", "bank_relationship", "full_name", "date_of_birth", "gender",
@@ -161,7 +188,8 @@ def view(conn, row: dict) -> dict:
                      "credit_history": row["declared_credit_history"]},
         "terms": [{"kind": t["kind"], "amount": str(t["amount"]), "rate_percent": f"{Decimal(t['rate_bp']) / 100:.2f}", "tenure_months": t["tenure_months"],
                    "emi": str(finance.emi(t["amount"], t["rate_bp"], t["tenure_months"]))} for t in terms],
-        "risk": risk(row, terms),
+        "loan": key_facts(loan, fees, date.today()) | {"approved": approved is not None} if fees else None,
+        "risk": risk(row, terms, loan),
         "income_credited_here": row["income_credited_here"],
         "intake": {"completed": row["intake_completed_at"] is not None,
                    "completed_at": row["intake_completed_at"].isoformat() if row["intake_completed_at"] else None, "missing_details": missing_details(row)},
@@ -171,8 +199,8 @@ def view(conn, row: dict) -> dict:
     }
 
 
-def risk(row: dict, terms: list[dict]) -> dict | None:
-    """The AI's view of the request in one word (Good, Moderate or Risky) with the reason: from the checks already done at the enquiry (the
+def risk(row: dict, terms: list[dict], loan: dict | None) -> dict | None:
+    """The AI's view of the loan going ahead in one word (Good, Moderate or Risky) with the reason: from the checks already done at the enquiry (the
     documents read, the CIBIL score, the EMIs against the income), then brought in line with the formal assessment once there is one.
     Demo assumption: 750 or more and at most 80% of the EMI limit is Good. It decides nothing: a person does."""
     est, rec = row.get("enquiry_estimate") or {}, row.get("ai_recommendation")
@@ -180,8 +208,7 @@ def risk(row: dict, terms: list[dict]) -> dict | None:
     if est.get("existing_emis") is not None:
         score = (est.get("credit") or {}).get("score")
         income, limit = Decimal(est.get("income_used") or 0), Decimal(est.get("foir_limit_percent") or 50)
-        asked = next((t for t in terms if t["kind"] == "REQUESTED"), None)
-        emis = Decimal(est["existing_emis"]) + (finance.emi(asked["amount"], asked["rate_bp"], asked["tenure_months"]) if asked else 0)
+        emis = Decimal(est["existing_emis"]) + (finance.emi(loan["amount"], loan["rate_bp"], loan["tenure_months"]) if loan else 0)
         share = emis * 100 / income if income else None
         if score is not None and 0 <= score < 650:
             word, why = "Risky", f"CIBIL score {score} is below 650"
@@ -201,9 +228,12 @@ def risk(row: dict, terms: list[dict]) -> dict | None:
             word, why = "Good", f"CIBIL score {score}; all EMIs would take {share:.0f}% of the income"
     if rec == engine.REC_NO:
         return {"word": "Risky", "why": why if word == "Risky" else "The formal assessment found the request potentially ineligible"}
+    best = next((t for t in reversed(terms) if t["kind"] == "ELIGIBLE"), None)
+    if loan and best and loan["amount"] > best["amount"]:  # more than the assessment recommends is never better than the checks say
+        return {"word": "Risky", "why": why if word == "Risky" else f"More than the recommended {rupees(best['amount'])}"}
     if rec == engine.REC_REFER and word != "Risky":
         return {"word": "Moderate", "why": why if word == "Moderate" else "The formal assessment refers it for further review"}
-    if rec == engine.REC_OK and word != "Good":  # the assessment sizes the loan to what can be repaid
+    if rec == engine.REC_OK and word != "Good":
         return {"word": "Moderate" if word else "Good", "why": why or "Recommended by the formal assessment"}
     return {"word": word, "why": why} if word else None
 
@@ -372,8 +402,12 @@ def audit_trail(app_id: UUID, staff: Staff = Depends(require_permission("applica
         events = conn.execute("SELECT event_type, actor_type, actor_id, actor_role, before_state, after_state, reason, occurred_at FROM audit_events WHERE application_id = %s AND event_type IN "
                               "('STATUS_TRANSITION', 'APPLICATION_TAKEOVER', 'REFERRED_TO_BRANCH_MANAGER', 'TERM_CHANGE', 'DECISION_OVERRIDE') ORDER BY id", (app_id,))
         people = conn.execute("SELECT user_id, full_name, role FROM staff_profiles")
+        asked = conn.execute("SELECT actor_id, occurred_at, (v.after_state ->> 'requested_amount')::numeric AS amount, (v.after_state ->> 'requested_tenure_months')::int AS months "
+                             "FROM audit_events v JOIN applications ap ON v.entity_id = ap.enquiry_id::text WHERE ap.id = %s AND v.event_type IN ('ENQUIRY_INSERT', 'ENQUIRY_UPDATE') "
+                             "ORDER BY v.id", (app_id,))
     a, e, files, checked, events = found(a.fetchone()), e.fetchone(), files.fetchall(), checked.fetchone(), events.fetchall()
     people = {str(r["user_id"]): r for r in people.fetchall()}
+    asked = [r for r in asked.fetchall() if r["amount"] is not None]
     out = []
 
     def add(at, title, by=None, note=None, tone="neutral", role=None):
@@ -381,9 +415,16 @@ def audit_trail(app_id: UUID, staff: Staff = Depends(require_permission("applica
         out.append({"at": (datetime.fromisoformat(at) if isinstance(at, str) else at).isoformat(), "title": title, "by": who["full_name"] if who else None,
                     "role": role or (who["role"] if who else None), "note": note, "tone": tone})
 
+    def loan(amount, months):
+        return f"{rupees(amount)} for {months} months"
+
     if e:
+        first = (asked[0]["amount"], asked[0]["months"]) if asked else (e["requested_amount"], e["requested_tenure_months"])
+        for was, now in zip(asked, asked[1:]):  # the request as it was changed on the draft, such as to the recommended loan
+            if (was["amount"], was["months"]) != (now["amount"], now["months"]):
+                add(now["occurred_at"], "Loan request changed", now["actor_id"], f"{loan(was['amount'], was['months'])}, now {loan(now['amount'], now['months'])}")
         score = ((e["indicative"] or {}).get("credit") or {}).get("score")
-        add(e["created_at"], "Enquiry started", e["created_by"], " · ".join([e["reference"], f"{inr(e['requested_amount']).replace('Rs. ', '₹').removesuffix('.00')} for {e['requested_tenure_months']} months"]
+        add(e["created_at"], "Enquiry started", e["created_by"], " · ".join([e["reference"], loan(*first)]
                                                                           + ([f"CIBIL score {score}" if score >= 0 else "No CIBIL score"] if score is not None else [])))
         batch: list[dict] = []  # uploads within 10 minutes of each other by one person are one step
         for d in [*files, None]:

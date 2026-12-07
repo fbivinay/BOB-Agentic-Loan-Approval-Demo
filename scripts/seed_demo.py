@@ -494,7 +494,7 @@ def review_and_decide(d: Desk, c: dict, already_referred: bool = False) -> None:
         c["reached"], c["done"] = "DECLINED", True
         return
     if c.get("adjust") and decider == "BM" and v["actions"]["adjust_terms"]:
-        amount = (Decimal(cur["amount"]) * Decimal("0.9") / 1000).to_integral_value() * 1000
+        amount = (Decimal((v["terms"]["eligible"] or cur)["amount"]) * Decimal("0.9") / 1000).to_integral_value() * 1000
         try:
             d.call("BM", "POST", f"/applications/{aid}/terms", json={"expected_version": v["application"]["version"], "amount": str(amount),
                                                                        "rate_bp": cur["rate_bp"], "tenure_months": cur["tenure_months"], "reason": c["refer_note"]})
@@ -502,6 +502,8 @@ def review_and_decide(d: Desk, c: dict, already_referred: bool = False) -> None:
             print("      terms adjustment refused:", err)
         v = view(decider)
         cur = v["terms"]["current"]
+    if cur["source"] == "REQUESTED":  # asked for more than is recommended: only a person approves that
+        cur = v["terms"]["eligible"]
     d.call(decider, "POST", f"/applications/{aid}/decision", json={"expected_version": v["application"]["version"], "outcome": "APPROVED",
                                                                    "terms": {k: cur[k] for k in ("amount", "rate_bp", "tenure_months")}})
     d.drain_until(lambda: d.app(aid)["status"] == "SANCTIONED", tries=80)
