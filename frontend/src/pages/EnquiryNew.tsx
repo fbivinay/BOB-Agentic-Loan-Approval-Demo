@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input'
 import { Field, selectClass } from '@/components/Field'
 import { PageHead } from '@/components/PageHead'
 import { Banner } from '@/components/Labels'
-import { Pill, StatusPill } from '@/components/StatusPill'
+import { Pill } from '@/components/StatusPill'
 import { Need } from '@/components/ProtectedRoute'
 import { api, ApiError } from '@/lib/api'
 import { checkApplicant, checkLoan, type ApplicantInput } from '@/lib/enquiryForm'
@@ -232,7 +232,6 @@ function NewEnquiry() {
                 <p className="font-medium">{customer.full_name} <span className="font-mono text-xs text-muted-foreground">{customer.customer_id}</span></p>
               </div>
               <div className="flex items-center gap-2">
-                <StatusPill status={customer.kyc_status} />
                 <Button variant="ghost" size="icon-sm" onClick={() => setCustomer(null)} aria-label="Choose another customer"><X /></Button>
               </div>
             </div>

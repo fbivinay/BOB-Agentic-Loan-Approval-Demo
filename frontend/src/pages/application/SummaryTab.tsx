@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { FactBoxes } from '@/components/FactBoxes'
 import { Field, selectClass } from '@/components/Field'
-import { Pill, StatusPill } from '@/components/StatusPill'
+import { Pill } from '@/components/StatusPill'
 import { api } from '@/lib/api'
 import { useAction } from '@/lib/useApi'
 import { takeServerValues } from '@/lib/serverValues'
@@ -165,7 +165,6 @@ export function SummaryTab({ app, reload }: TabProps) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <h2 className="section-head">KYC on file</h2>
-            {app.kyc && <StatusPill status={app.kyc.kyc_status} />}
             {app.kyc?.reused && <Pill tone="good">Reused: not asked for again</Pill>}
           </div>
           {app.kyc && <Link to={`/kyc/${app.kyc.profile_id}`} className="text-sm text-brand hover:underline">Open the KYC record</Link>}
