@@ -16,8 +16,6 @@ Expected score: **813**
 
 ## 4. Income proof
 
-Salary paid into this Bank of Baroda account: **Yes** - Salary - Municipal Corporation, about 18,498 a month. Tick it, enter a declared income (try 18,498 to see it match, or 25,897 to see it differ) and check it.
-
 Upload: Salary slip 2026-09.pdf, Salary slip 2026-10.pdf, Salary slip 2026-11.pdf, Bank statement (6 months).pdf.
 
 ## 5. ID proof

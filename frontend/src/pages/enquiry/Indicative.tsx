@@ -69,7 +69,7 @@ export function Indicative({ est, onRefreshCredit, refreshingCredit, onUse }: {
   return (
     <section className="space-y-4">
       {/* without income (it comes from the ITR, salary slips or bank statement) only the rate and the EMI for the request are shown;
-          the amount is sized at assessment. With the bank's own salary record (salary credited here), the limits too. */}
+          the amount is sized at assessment. */}
       <FiguresPanel cols={sized ? 4 : 2}>
         {sized && <Figure tone={none ? 'problem' : undefined} label={none ? 'Possible for this request' : 'Looks possible for this request'} value={none ? 'No loan' : inr(req.amount)}
           note={!req.tenure_months ? 'no tenure fits' : none ? 'below the minimum loan' : `over ${months(req.tenure_months)}`} />}

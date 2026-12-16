@@ -18,13 +18,12 @@ import { EMPLOYMENT } from '@/lib/documents'
 import { dateTimeIN, inr, months } from '@/lib/format'
 import type { Enquiry } from '@/lib/types'
 import { Indicative } from '@/pages/enquiry/Indicative'
-import { DocumentFields, LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
-import { AiReviewing, DocumentsSummary, GROUP_TITLE, IncomeCheckResult, IncomePicker, ReadingRow, groupOf, incomeHelp, type DocGroup, type IncomeType } from '@/pages/enquiry/IncomeProof'
+import { LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
+import { AiReviewing, DocumentsSummary, GROUP_TITLE, IncomePicker, ReadingRow, groupOf, incomeHelp, type DocGroup, type IncomeType } from '@/pages/enquiry/IncomeProof'
 
 const loanOf = (e: Enquiry): Loan => {
   const i = e.indicative.inputs
-  return { amount: String(Number(i.requested_amount)), tenure: String(i.requested_tenure_months), docs: i.documents_available, incomeHere: Boolean(i.income_credited_here),
-    declared: i.income_credited_here && i.declared_net_income ? String(Number(i.declared_net_income)) : '' }
+  return { amount: String(Number(i.requested_amount)), tenure: String(i.requested_tenure_months), docs: i.documents_available }
 }
 
 export function EnquiryDetail() {
@@ -62,8 +61,6 @@ function Detail() {
     if (loan!.amount !== before.amount) body.requested_amount = loan!.amount
     if (loan!.tenure !== before.tenure) body.requested_tenure_months = Number(loan!.tenure)
     if ([...loan!.docs].sort().join() !== [...before.docs].sort().join()) body.documents_available = loan!.docs
-    if (loan!.incomeHere !== before.incomeHere) body.income_credited_here = loan!.incomeHere
-    if (loan!.incomeHere && loan!.declared !== before.declared && Number(loan!.declared) > 0) body.declared_net_income = loan!.declared
     if (Object.keys(body).length === 1) return setProblem('Nothing has changed.')
     await run(() => api(`/enquiries/${e!.id}`, { method: 'PATCH', body }), { ok: 'Indicative figures updated', onDone: reload })
   }
@@ -128,7 +125,6 @@ function Detail() {
         )}
         {editable && problems.length > 0 && <Banner tone="watch">Verify and pass, or remove the wrong document, before converting.</Banner>}
         {missing.length > 0 && <Banner tone="watch">Still required before converting: {missing.join(' and ')}.</Banner>}
-        {group === 'income' && e.indicative.income_check && <IncomeCheckResult check={e.indicative.income_check} customerId={e.applicant.customer_id} />}
         {docs.length > 0
           ? <ul className="divide-y divide-line">{docs.map((d) => (
               <ReadingRow key={d.id} name={d.original_name} reading={d.reading} action={editable && (
@@ -140,7 +136,8 @@ function Detail() {
           : <p className="text-sm text-muted-foreground">{{ income: 'No income proof uploaded yet.', pan: 'No PAN card uploaded yet.', id: 'No Aadhaar, driving licence or passport uploaded yet.' }[group]}</p>}
         {uploading === group && <AiReviewing key={uploadingFile} label={{ income: 'the income proof', pan: 'the PAN card', id: 'the ID proof' }[group] + uploadingFile} />}
         {editable && (
-          <IncomePicker group={group} employment={e.applicant.employment_type} busy={!!uploading} initial={docs[docs.length - 1]?.doc_type} onPick={async (type: IncomeType, files: File[]) => {
+          <IncomePicker group={group} employment={e.applicant.employment_type} busy={!!uploading}
+            counts={docs.reduce<Record<string, number>>((c, d) => ({ ...c, [d.doc_type]: (c[d.doc_type] ?? 0) + 1 }), {})} initial={docs[docs.length - 1]?.doc_type} onPick={async (type: IncomeType, files: File[]) => {
             setUploading(group)
             for (const [i, file] of files.entries()) {  // one after another: each upload updates the same enquiry
               setUploadingFile(files.length > 1 ? `, file ${i + 1} of ${files.length}` : '')
@@ -213,8 +210,6 @@ function Detail() {
         <section className="card space-y-4">
           <h2 className="section-head">Change the request</h2>
           <LoanFields value={loan} onChange={setLoan} />
-          <DocumentFields value={loan} onChange={setLoan} existingCustomer={e.applicant.relationship === 'ETB'} customerId={e.applicant.customer_id}
-            initialCheck={e.indicative.income_check} />
           {problem && <Banner tone="problem">{problem}</Banner>}
           <div className="flex justify-end">
             <Button variant="outline" onClick={recalculate}><Calculator /> Recalculate</Button>

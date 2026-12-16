@@ -16,7 +16,7 @@ import type { CustomerHit, Enquiry, Indicative } from '@/lib/types'
 import { CreditScore, CreditScoreSkeleton } from '@/pages/enquiry/CreditScore'
 import { AiReviewing, GROUP_TITLE, INCOME_TYPES, IncomePicker, groupOf, incomeHelp, missingId, missingIncome, type DocGroup, type IncomeType } from '@/pages/enquiry/IncomeProof'
 import { checkUpload } from '@/lib/upload'
-import { DocumentFields, emptyLoan, LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
+import { emptyLoan, LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
 
 const todayIST = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
 const blankPerson: ApplicantInput & { gender: string; residency_status: string } = {
@@ -28,6 +28,15 @@ const PAN = /^(SYNP\d{7}[A-Z]|[A-Z]{5}\d{4}[A-Z])$/
 // what the PAN records can fill, in the form's reading order (the order they fill in)
 const FILLS = ['full_name', 'date_of_birth', 'gender', 'mobile', 'email', 'residency_status', 'employment_type'] as const
 
+// The form as it was left: kept while moving around the app, so going to another page and coming back loses nothing.
+// Cleared once the draft is saved or the form is cancelled. ponytail: in memory only, a browser reload starts afresh (files cannot be stored).
+const kept = new Map<string, unknown>()
+function useKept<T>(key: string, initial: T) {
+  const [v, setV] = useState<T>(() => (kept.has(key) ? (kept.get(key) as T) : initial))
+  useEffect(() => { kept.set(key, v) }, [key, v])
+  return [v, setV] as const
+}
+
 export function EnquiryNew() {
   return (
     <Need any={['enquiry.manage']}>
@@ -38,23 +47,25 @@ export function EnquiryNew() {
 
 function NewEnquiry() {
   const navigate = useNavigate()
-  const [mode, setMode] = useState<'existing' | 'new'>('existing')
+  const [mode, setMode] = useKept<'existing' | 'new'>('mode', 'existing')
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<CustomerHit[] | null>(null)
   const [searching, setSearching] = useState(false)
   const [searchError, setSearchError] = useState<string | null>(null)
-  const [customer, setCustomer] = useState<CustomerHit | null>(null)
-  const [person, setPerson] = useState(blankPerson)
-  const [loan, setLoan] = useState<Loan>(emptyLoan)
+  const [customer, setCustomer] = useKept<CustomerHit | null>('customer', null)
+  const [person, setPerson] = useKept('person', blankPerson)
+  const [loan, setLoan] = useKept<Loan>('loan', emptyLoan)
   const [problem, setProblem] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [check, setCheck] = useState<CreditCheck | null>(null)
+  const [check, setCheck] = useKept<CreditCheck | null>('check', null)
   // a new applicant's PAN fills the rest of the form from the PAN records: the fields shimmer while it is looked up, then fill in
   // turn, each marked as filled until it is changed by hand
-  const [panNote, setPanNote] = useState<{ tone: 'good' | 'watch'; text: string; customerId?: string } | null>(null)
+  const [panNote, setPanNote] = useKept<{ tone: 'good' | 'watch'; text: string; customerId?: string } | null>('panNote', null)
   const [lookingUp, setLookingUp] = useState(false)
-  const [filled, setFilled] = useState<string[]>([])
+  const [filled, setFilled] = useKept<string[]>('filled', [])
   useEffect(() => {
+    const looked = `${mode}|${person.pan}`
+    if (kept.get('looked') === looked) return  // already looked up before leaving the page: keep what was filled
     setPanNote(null)
     setFilled([])
     if (mode !== 'new' || !PAN.test(person.pan)) return
@@ -62,6 +73,7 @@ function NewEnquiry() {
     setLookingUp(true)
     api<Record<string, string | null> & { existing_customer_id?: string }>(`/customers/pan?pan=${person.pan}`, { signal: ctl.signal, quiet: true })
       .then((r) => {
+        kept.set('looked', looked)
         if (r.existing_customer_id) return setPanNote({ tone: 'watch', text: `This PAN belongs to an existing customer, ${r.existing_customer_id}.`, customerId: r.existing_customer_id })
         setPerson((p) => ({ ...p, full_name: r.full_name ?? p.full_name, date_of_birth: r.date_of_birth ?? p.date_of_birth, gender: r.gender ?? p.gender,
           mobile: r.mobile ?? p.mobile, email: r.email ?? p.email, residency_status: r.residency_status ?? p.residency_status,
@@ -80,7 +92,7 @@ function NewEnquiry() {
     if (hit) setCustomer(hit)
   }
   // income proof chosen in section 4: uploaded and read by the AI right after the draft is saved
-  const [proofs, setProofs] = useState<{ type: IncomeType; file: File }[]>([])
+  const [proofs, setProofs] = useKept<{ type: IncomeType; file: File }[]>('proofs', [])
   const [progress, setProgress] = useState<string | null>(null)
   const employment = mode === 'existing' ? customer?.employment_type ?? '' : person.employment_type
   // the files chosen in one section (ID proof, or income proof), each removable before saving
@@ -95,6 +107,7 @@ function NewEnquiry() {
       ))}
     </ul>
   )
+  const counts = proofs.reduce<Record<string, number>>((c, p) => ({ ...c, [p.type]: (c[p.type] ?? 0) + 1 }), {})
   const pick = (type: IncomeType, files: File[]) => {
     const bad = files.filter((f) => checkUpload(f))
     setProblem(bad.length ? bad.map((f) => `${f.name}: ${checkUpload(f)}`).join('. ') : null)
@@ -103,7 +116,11 @@ function NewEnquiry() {
   const [checking, setChecking] = useState(false)
   const [checkError, setCheckError] = useState<string | null>(null)
   // another person (or another PAN or date of birth) needs its own check
-  useEffect(() => { setCheck(null); setCheckError(null) }, [mode, customer?.customer_id, person.pan, person.date_of_birth])
+  const who = `${mode}|${customer?.customer_id}|${person.pan}|${person.date_of_birth}`
+  useEffect(() => {
+    if (kept.has('who') && kept.get('who') !== who) { setCheck(null); setCheckError(null) }
+    kept.set('who', who)
+  }, [who, setCheck])
 
   async function checkCibil() {
     let body: Record<string, string>
@@ -162,8 +179,6 @@ function NewEnquiry() {
     const body: Record<string, unknown> = { requested_amount: loan.amount, requested_tenure_months: Number(loan.tenure), documents_available: loan.docs }
     if (mode === 'existing') {
       body.customer_id = customer!.customer_id
-      body.income_credited_here = loan.incomeHere
-      if (loan.incomeHere && Number(loan.declared) > 0) body.declared_net_income = loan.declared
     } else {
       body.applicant = {
         full_name: person.full_name.trim(), date_of_birth: person.date_of_birth, mobile: person.mobile, email: person.email || null, pan: person.pan,
@@ -183,6 +198,7 @@ function NewEnquiry() {
         }
       }
       setProgress(null)
+      kept.clear()
       navigate(`/enquiries/${e.id}`)
     } catch (err) {
       setProblem(err instanceof ApiError ? err.message : 'Saving failed.')
@@ -306,29 +322,28 @@ function NewEnquiry() {
       <section className="card space-y-4">
         <h2 className="section-head">4. Income proof</h2>
         <p className="text-sm text-muted-foreground">{incomeHelp(employment)} The AI reads each one when you save.</p>
-        <DocumentFields value={loan} onChange={setLoan} existingCustomer={mode === 'existing'} customerId={customer?.customer_id} disabled={busy} />
         {staged('income')}
-        <IncomePicker key={employment} employment={employment} onPick={pick} busy={busy} />
+        <IncomePicker key={employment} employment={employment} onPick={pick} busy={busy} counts={counts} />
       </section>
 
       <section className="card space-y-4">
         <h2 className="section-head">5. {GROUP_TITLE.pan}</h2>
         <p className="text-sm text-muted-foreground">Required. The AI checks the name, date of birth and PAN on it against the customer's details.</p>
         {staged('pan')}
-        <IncomePicker group="pan" onPick={pick} busy={busy} />
+        <IncomePicker group="pan" onPick={pick} busy={busy} counts={counts} />
       </section>
 
       <section className="card space-y-4">
         <h2 className="section-head">6. {GROUP_TITLE.id}</h2>
         <p className="text-sm text-muted-foreground">Required: one of masked Aadhaar, driving licence or passport. The AI checks the name and date of birth on it against the customer's details.</p>
         {staged('id')}
-        <IncomePicker group="id" onPick={pick} busy={busy} />
+        <IncomePicker group="id" onPick={pick} busy={busy} counts={counts} />
       </section>
       {progress && <AiReviewing key={progress} label={progress.replace('Reading ', '').replace(' with AI…', '')} />}
 
       {problem && <Banner tone="problem">{problem}</Banner>}
       <div className="flex justify-end gap-2">
-        <Button variant="outline" onClick={() => navigate('/enquiries')} disabled={busy}>Cancel</Button>
+        <Button variant="outline" onClick={() => { kept.clear(); navigate('/enquiries') }} disabled={busy}>Cancel</Button>
         <Button onClick={submit} disabled={busy}>{busy && <Loader2 className="animate-spin" />} {progress ?? 'Save draft and check'}</Button>
       </div>
     </div>

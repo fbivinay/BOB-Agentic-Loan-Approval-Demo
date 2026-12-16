@@ -1,13 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { AlertTriangle, CheckCircle2, FileDown, FileText, Loader2, Upload } from 'lucide-react'
-import { toast } from 'sonner'
-import { API_URL } from '@/lib/api'
-import { supabase } from '@/lib/supabase'
+import { AlertTriangle, CheckCircle2, FileText, Loader2, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { selectClass } from '@/components/Field'
 import { inr } from '@/lib/format'
-import type { Enquiry, IncomeCheck, IncomeReading } from '@/lib/types'
-import { Pill } from '@/components/StatusPill'
+import type { Enquiry, IncomeReading } from '@/lib/types'
 
 export const INCOME_TYPES = [
   { code: 'ITR', label: 'Income tax return' },
@@ -81,7 +77,6 @@ const short = (text: string) => (text.startsWith('Name') ? 'Name does not match'
 
 /** The documents at a glance: a green tick when the AI found everything correct, the mistake in a few red words when not. */
 export function DocumentsSummary({ e }: { e: Enquiry }) {
-  const incomeHere = Boolean(e.indicative.inputs.income_credited_here)
   // once converted, anything missing is asked for in the application
   const needed = e.status === 'DRAFT' ? missingIncome(e.applicant.employment_type, e.income_documents.map((d) => d.doc_type)) : []
   const rows = (['pan', 'id', 'income'] as const).map((group) => {
@@ -92,10 +87,9 @@ export function DocumentsSummary({ e }: { e: Enquiry }) {
       ...(docs.some((d) => d.reading && !d.reading.not_read && !d.reading.name) ? ['No name found'] : []),
       ...(group === 'income' && docs.some((d) => d.reading && !d.reading.not_read && !d.reading.monthly_income) ? ['No income found'] : [])])]
     const passed = (e.passed_items ?? []).some((p) => p.section === group)
-    const notNeeded = group === 'income' && !docs.length && incomeHere && !needed.length
     // an inflated slip looks perfect on its own: with no statement to compare, the income is not called verified
     const unchecked = group === 'income' && docs.length > 0 && !docs.some((d) => d.doc_type === 'BANK_STATEMENT')
-    return { group, mistakes, passed, notNeeded, unchecked, missing: !docs.length && !notNeeded, kinds: [...new Set(docs.map((d) => INCOME_TYPES.find((t) => t.code === d.doc_type)?.label ?? d.doc_type))] }
+    return { group, mistakes, passed, unchecked, missing: !docs.length, kinds: [...new Set(docs.map((d) => INCOME_TYPES.find((t) => t.code === d.doc_type)?.label ?? d.doc_type))] }
   })
   // papers with no upload here (business proof) are taken in the application
   const later = e.indicative.documents.required.filter((d) => !['PAN_CARD', 'ADDRESS_PROOF', 'BANK_STATEMENT_6M', 'ITR_2Y', 'PENSION_PROOF'].includes(d.code))
@@ -109,7 +103,6 @@ export function DocumentsSummary({ e }: { e: Enquiry }) {
             {r.mistakes.length > 0 ? (
               <span className="flex items-center gap-1.5 rounded-lg bg-problem-bg px-2.5 py-1 font-medium text-problem"><AlertTriangle className="size-4 shrink-0" />{r.mistakes.join(' · ')}</span>
             ) : r.missing ? <span className="font-medium text-watch">{r.group === 'income' && needed.length ? `${needed.join(' and ')} not uploaded` : 'Not uploaded'}</span>
-              : r.notNeeded ? <span className="text-muted-foreground">Not needed: salary is paid into this bank</span>
               : r.unchecked ? <span className="flex items-center gap-1.5 font-medium text-watch"><AlertTriangle className="size-4 shrink-0" />Income not checked: add bank statement</span> : <Verified byStaff={r.passed} />}
           </li>
         ))}
@@ -123,77 +116,58 @@ const Verified = ({ byStaff }: { byStaff: boolean }) => (
   <span className="flex items-center gap-1.5 font-medium text-good"><CheckCircle2 className="size-4 shrink-0" />{byStaff ? 'Verified by staff' : 'AI Agents Verified'}</span>
 )
 
-/** Choose the kind of document within one section (income proof, PAN card or ID proof) and the file. Starts on `initial`: the kind last
- * chosen. The PAN card section has one kind, so it has no choice to make. Income proof takes several files at once (3 slips, 2 ITRs). */
-export function IncomePicker({ onPick, busy, group = 'income', initial, employment = '' }: { onPick: (type: IncomeType, files: File[]) => void; busy?: boolean; group?: DocGroup; initial?: string; employment?: string }) {
+/** The green tick that shows a document is in, so nobody uploads it twice. */
+export const Uploaded = ({ n }: { n: number }) => n > 0 ? (
+  <span className="flex items-center gap-1 text-sm font-medium text-good"><CheckCircle2 className="size-4 shrink-0" />Uploaded{n > 1 ? ` (${n} files)` : ''}</span>
+) : null
+
+/** One upload section (income proof, PAN card or ID proof). Income proof has a row per kind (bank statement required, salary slips
+ * and ITR optional for everyone unless the employment makes one required), each taking several files at once. ID proof chooses
+ * the kind first. `counts`: files already in, by kind, for the green ticks. */
+export function IncomePicker({ onPick, busy, group = 'income', initial, employment = '', counts = {} }: {
+  onPick: (type: IncomeType, files: File[]) => void; busy?: boolean; group?: DocGroup; initial?: string; employment?: string; counts?: Record<string, number>
+}) {
   const kinds = INCOME_TYPES.filter((t) => groupOf(t.code) === group)
-  const must = mandatoryIncome(employment)
-  const note = (code: string) => (group !== 'income' ? '' : code === 'BANK_STATEMENT' ? ', 6 months (required)' : code === must ? ' (required)' : ' (optional)')
-  const [type, setType] = useState<IncomeType>(kinds.find((k) => k.code === initial)?.code ?? (group === 'income' ? 'BANK_STATEMENT' : kinds[0].code))
+  const [type, setType] = useState<IncomeType>(kinds.find((k) => k.code === initial)?.code ?? kinds[0].code)
+  const target = useRef<IncomeType>(type)
   const input = useRef<HTMLInputElement>(null)
+  const open = (t: IncomeType) => { target.current = t; input.current?.click() }
+  const fileInput = (
+    <input ref={input} type="file" accept=".pdf,.png,.jpg,.jpeg" className="hidden" multiple={group === 'income'}
+      onChange={(e) => { const files = [...(e.target.files ?? [])]; e.target.value = ''; if (files.length) onPick(target.current, files) }} />
+  )
+  const button = (t: IncomeType, text = 'Upload') => (
+    <Button variant="outline" onClick={() => open(t)} disabled={busy}>{busy ? <Loader2 className="animate-spin" /> : <Upload />} {text}</Button>
+  )
+  if (group === 'income') {
+    const must = mandatoryIncome(employment)
+    const order = ['BANK_STATEMENT', must, 'SALARY_SLIP', 'ITR'] // required first
+    const rows = kinds.filter((k) => k.code !== 'PENSION_ORDER' || employment === 'PENSIONER')
+      .sort((x, y) => (order.indexOf(x.code) + 9) % 9 - (order.indexOf(y.code) + 9) % 9)
+    const note = (code: string) => (code === 'BANK_STATEMENT' ? '6 months, required' : code === must ? 'required' : 'optional')
+    const plural: Record<string, string> = { BANK_STATEMENT: 'Bank statement', SALARY_SLIP: 'Salary slips', ITR: 'Income tax returns', PENSION_ORDER: 'Pension proof' }
+    return (
+      <ul className="divide-y divide-line rounded-lg border border-border">
+        {fileInput}
+        {rows.map((k) => (
+          <li key={k.code} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5">
+            <span className="text-sm font-medium">{plural[k.code]} <span className="font-normal text-muted-foreground">({note(k.code)})</span></span>
+            <span className="flex items-center gap-3"><Uploaded n={counts[k.code] ?? 0} />{button(k.code)}</span>
+          </li>
+        ))}
+      </ul>
+    )
+  }
   return (
     <div className="flex flex-wrap items-center gap-2">
+      {fileInput}
       {kinds.length > 1 && (
         <select className={`${selectClass} w-64`} value={type} onChange={(e) => setType(e.target.value as IncomeType)} disabled={busy} aria-label="Kind of document">
-          {kinds.map((t) => <option key={t.code} value={t.code}>{t.label}{note(t.code)}</option>)}
+          {kinds.map((t) => <option key={t.code} value={t.code}>{t.label}</option>)}
         </select>
       )}
-      <input ref={input} type="file" accept=".pdf,.png,.jpg,.jpeg" className="hidden" multiple={group === 'income'}
-        onChange={(e) => { const files = [...(e.target.files ?? [])]; e.target.value = ''; if (files.length) onPick(type, files) }} />
-      <Button variant="outline" onClick={() => input.current?.click()} disabled={busy}>
-        {busy ? <Loader2 className="animate-spin" /> : <Upload />} {group === 'pan' ? 'Upload PAN card' : 'Upload'}
-      </Button>
-      {group === 'income' && <span className="text-xs text-muted-foreground">You can select several files at once.</span>}
-    </div>
-  )
-}
-
-const monthIN = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
-
-const VERDICT = { MATCHES: ['good', 'Matches the statement'], DIFFERS: ['problem', 'Differs from the statement'], NO_INCOME: ['watch', 'No salary paid here'],
-  NO_STATEMENT: ['watch', 'No statement'], NOT_DECLARED: ['neutral', 'Statement'] } as const
-
-/** Opens the last 6 months of the customer's statement as a PDF (a window opened at once, so it is not blocked as a pop-up). */
-export async function openStatement(customerId: string) {
-  const w = window.open('', '_blank')
-  try {
-    const token = (await supabase.auth.getSession()).data.session?.access_token
-    const r = await fetch(`${API_URL}/enquiries/statement.pdf?customer_id=${encodeURIComponent(customerId)}`, { headers: { Authorization: `Bearer ${token}` } })
-    if (!r.ok) throw new Error((await r.json().catch(() => null))?.detail ?? `The server answered ${r.status}`)
-    const url = URL.createObjectURL(await r.blob())
-    if (w) w.location.href = url
-    else window.location.href = url
-  } catch (e) {
-    w?.close()
-    toast.error(e instanceof Error ? e.message : 'The statement could not be opened')
-  }
-}
-
-/** The declared income against the last 6 months of this bank's statement: each month's income credits or, with none, its largest credit. */
-export function IncomeCheckResult({ check, customerId }: { check: IncomeCheck; customerId?: string | null }) {
-  const [tone, label] = VERDICT[check.verdict]
-  return (
-    <div className="arrive space-y-2 rounded-lg border border-border px-3 py-2.5">
-      <div className="flex items-start justify-between gap-3">
-        <p className="flex flex-wrap items-center gap-2 text-sm"><Pill tone={tone}>{label}</Pill><span className="text-ink-2">{check.text}</span></p>
-        {customerId && check.months > 0 && (
-          <Button size="sm" variant="outline" onClick={() => void openStatement(customerId)}><FileDown /> Statement (PDF)</Button>
-        )}
-      </div>
-      {check.by_month.length > 0 && (
-        <div className="grid grid-cols-6 gap-1 text-center text-xs">
-          {check.by_month.map((m) => (
-            <span key={m.month} className="rounded bg-muted px-1 py-1">
-              <span className="block text-muted-foreground">{monthIN(m.month)}</span>
-              {Number(m.income)
-                ? <span className="tabular-nums">{inr(m.income)}</span>
-                : <span className="block tabular-nums text-muted-foreground" title="No salary that month: the largest single credit">
-                    {m.largest_credit ? <>largest {inr(m.largest_credit)}</> : '—'}
-                  </span>}
-            </span>
-          ))}
-        </div>
-      )}
+      {button(type, group === 'pan' ? 'Upload PAN card' : 'Upload')}
+      <Uploaded n={kinds.reduce((n, k) => n + (counts[k.code] ?? 0), 0)} />
     </div>
   )
 }

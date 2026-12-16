@@ -204,8 +204,7 @@ export function DocumentsTab({ app, reload }: TabProps) {
                 <span>
                   {w.label}
                   <span className="block text-xs">
-                    Not needed: {basis?.kyc_current && ['PAN_CARD', 'ADDRESS_PROOF'].includes(w.code) ? 'from verified KYC'
-                      : w.code === 'BANK_STATEMENT_6M' ? 'the salary is credited to this Bank of Baroda account' : 'already held'}
+                    Not needed: {basis?.kyc_current && ['PAN_CARD', 'ADDRESS_PROOF'].includes(w.code) ? 'from verified KYC' : 'already held'}
                   </span>
                 </span>
               </li>

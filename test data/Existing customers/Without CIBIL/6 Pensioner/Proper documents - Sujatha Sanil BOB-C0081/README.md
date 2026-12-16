@@ -16,8 +16,6 @@ Expected score: **-1 (no credit history)**
 
 ## 4. Income proof
 
-Salary paid into this Bank of Baroda account: **Yes** - Pension (PPO), about 27,443 a month. Tick it, enter a declared income (try 27,443 to see it match, or 38,420 to see it differ) and check it.
-
 Upload: Pension payment order.pdf, Bank statement (6 months).pdf.
 
 ## 5. ID proof

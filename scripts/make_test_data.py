@@ -139,17 +139,12 @@ def readme(folder: Path, c: dict, e: dict, rel: str, score: str, files: list[str
         "Click 'Not a customer? Register a new applicant' and enter:", "", "| Field | Value |", "|---|---|", f"| PAN | {c['pan']} |",
         f"| Full name | {c['full_name']} |", f"| Date of birth | {c['date_of_birth']} |", f"| Gender | {c.get('gender') or 'Not stated'} |",
         f"| Mobile | {c['mobile']} |", f"| Email | {c.get('email') or '(leave empty)'} |", f"| Residency | Resident |", f"| Employment | {JOB[job]} |"])
-    salary = []
-    if rel == "ETB" and st is not None:
-        salary = [f"Salary paid into this Bank of Baroda account: **Yes** - {st['payer']}, about {st['average']:,} a month. Tick it, enter a declared "
-                  f"income (try {st['average']:,} to see it match, or {int(st['average'] * 14 // 10):,} to see it differ) and check it.", ""] if st["average"] else [
-                  "Salary paid into this Bank of Baroda account: **No** - leave the tick off (ticking it shows that no salary is paid into this bank).", ""]
     rest = ["business proof (registration certificate)"] if job.startswith("SELF") else []
     (folder / "README.md").write_text("\n".join([
         f"# {c['full_name']}", "", f"{REL[rel][:-1]} · {JOB[job]} · {e.get('employer_name') or ''}", "",
         "## 1. Who is asking", "", *how, "", "## 2. Loan", "", f"Amount **{AMOUNT}**, tenure **{TENURE}** months.", "",
         "## 3. CIBIL score check", "", f"Expected score: **{score}**" + (" - below 650, so not eligible" if score.isdigit() and int(score) < 650 else ""), "",
-        "## 4. Income proof", "", *salary, "Upload: " + ", ".join(files) + ".", "",
+        "## 4. Income proof", "", "Upload: " + ", ".join(files) + ".", "",
         "## 5. ID proof", "", "Upload: PAN card.pdf, Aadhaar (masked).pdf.", "",
         *(["## Application (after converting)", "", "Upload the rest against the checklist: " + ", ".join(rest) + ".", ""] if rest else []),
         *([f"## Planted problem", "", f"- {problem_text}", ""] if problem_text else ["## Documents", "", "All proper: every value matches the bank's records.", ""]),

@@ -16,8 +16,6 @@ Expected score: **720**
 
 ## 4. Income proof
 
-Salary paid into this Bank of Baroda account: **No** - leave the tick off (ticking it shows that no salary is paid into this bank).
-
 Upload: ITR FY 2024-25.pdf, ITR FY 2025-26.pdf, Bank statement (6 months).pdf.
 
 ## 5. ID proof
