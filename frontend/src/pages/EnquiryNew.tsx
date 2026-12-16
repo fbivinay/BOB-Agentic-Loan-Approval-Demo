@@ -16,6 +16,7 @@ import type { CustomerHit, Enquiry, Indicative } from '@/lib/types'
 import { CreditScore, CreditScoreSkeleton } from '@/pages/enquiry/CreditScore'
 import { AiReviewing, GROUP_TITLE, INCOME_TYPES, IncomePicker, groupOf, incomeHelp, missingId, missingIncome, type DocGroup, type IncomeType } from '@/pages/enquiry/IncomeProof'
 import { checkUpload } from '@/lib/upload'
+import { keptForm } from '@/lib/cache'
 import { emptyLoan, LoanFields, type Loan } from '@/pages/enquiry/LoanFields'
 
 const todayIST = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date())
@@ -30,7 +31,7 @@ const FILLS = ['full_name', 'date_of_birth', 'gender', 'mobile', 'email', 'resid
 
 // The form as it was left: kept while moving around the app, so going to another page and coming back loses nothing.
 // Cleared once the draft is saved or the form is cancelled. ponytail: in memory only, a browser reload starts afresh (files cannot be stored).
-const kept = new Map<string, unknown>()
+const kept = keptForm  // cleared on sign-out or a change of user, with the API cache
 function useKept<T>(key: string, initial: T) {
   const [v, setV] = useState<T>(() => (kept.has(key) ? (kept.get(key) as T) : initial))
   useEffect(() => { kept.set(key, v) }, [key, v])

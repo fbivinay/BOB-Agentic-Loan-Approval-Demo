@@ -10,7 +10,10 @@ export const cacheGeneration = () => generation
 export function remember(path: string, data: unknown, startedAt: number) {
   if (startedAt === generation) answers.set(path, data)
 }
+/** The new enquiry form as last left (EnquiryNew): belongs to the signed-in user too, so it is cleared with the answers. */
+export const keptForm = new Map<string, unknown>()
 export function clearApiCache() {
   generation++
   answers.clear()
+  keptForm.clear()
 }
