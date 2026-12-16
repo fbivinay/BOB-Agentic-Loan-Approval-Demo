@@ -1,7 +1,7 @@
 import { inr, months } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-export type LoanOption = { label: string; amount: string | number; tenure: number; emi: number }
+export type LoanOption = { label: string; amount: string | number; tenure: number; emi: number; rate?: number }
 
 /** The EMI of a loan in whole rupees, as the policy engine works it out. */
 export function emiOf(amount: number, ratePercent: number, n: number): number {
@@ -13,7 +13,9 @@ export function emiOf(amount: number, ratePercent: number, n: number): number {
 export function EmiTable({ loans, income, paid, limit }: { loans: LoanOption[]; income: number | null; paid: number; limit?: number | null }) {
   const share = (l: LoanOption) => (income ? ((paid + l.emi) * 100) / income : null)
   const rows: [string, (l: LoanOption) => string][] = [
-    ['Loan', (l) => inr(l.amount)], ['Tenure', (l) => months(l.tenure)], ['Monthly income', () => (income ? inr(income) : 'Not known yet')],
+    ['Loan', (l) => inr(l.amount)],
+    ...(loans.every((l) => l.rate != null) ? [['Interest rate', (l: LoanOption) => `${l.rate!.toFixed(2)}% a year`]] as [string, (l: LoanOption) => string][] : []),
+    ['Tenure', (l) => months(l.tenure)], ['Monthly income', () => (income ? inr(income) : 'Not known yet')],
     ['EMIs already paid', () => inr(paid)], ['New EMI', (l) => inr(l.emi)], ['Total EMIs', (l) => inr(paid + l.emi)],
   ]
   return (

@@ -176,7 +176,8 @@ def view(conn, row: dict) -> dict:
     p, rules = profile.fetchone() if profile else None, rules.fetchone()
     last = lambda kind: next((t for t in reversed(terms) if t["kind"] == kind), None)  # noqa: E731
     approved = last("APPROVED")
-    loan = approved or terms_from(change.fetchone(), eligible.fetchone()) or last("REQUESTED")
+    changed = change.fetchone()
+    loan = approved or terms_from(changed, eligible.fetchone()) or last("REQUESTED")
     fees = charges(ruleset.validate(rules["content"]), f"{row['bank_relationship']}_EST", approved and approved["created_at"]) if loan and rules else None
     return {
         "id": str(row["id"]), "reference": row["reference"], "status": row["status"], "version": row["version"], "enquiry_reference": row["enquiry_reference"],
@@ -188,7 +189,7 @@ def view(conn, row: dict) -> dict:
                      "credit_history": row["declared_credit_history"]},
         "terms": [{"kind": t["kind"], "amount": str(t["amount"]), "rate_percent": f"{Decimal(t['rate_bp']) / 100:.2f}", "tenure_months": t["tenure_months"],
                    "emi": str(finance.emi(t["amount"], t["rate_bp"], t["tenure_months"]))} for t in terms],
-        "loan": key_facts(loan, fees, date.today()) | {"approved": approved is not None} if fees else None,
+        "loan": key_facts(loan, fees, date.today()) | {"approved": approved is not None, "changed": changed is not None} if fees else None,
         "risk": risk(row, terms, loan),
         "income_credited_here": row["income_credited_here"],
         "intake": {"completed": row["intake_completed_at"] is not None,

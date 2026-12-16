@@ -58,11 +58,14 @@ export function AssessmentTab({ app, reload }: TabProps) {
   const asked = app.terms.find((t) => t.kind === 'REQUESTED')
   const offer = a.eligible_terms
   const offerEmi = o.assessment.figures.recommended_emi as string | null | undefined
-  // the loan asked for, and beside it the one recommended when that differs
+  const rate = offer ? offer.rate_bp / 100 : undefined
+  const changed = app.loan?.changed ? app.loan : null
+  // the loan asked for, beside it the one recommended when that differs, and the new terms when a manager changed them
   const loans = [
-    ...(asked ? [{ label: 'Requested', amount: asked.amount, tenure: asked.tenure_months, emi: offer ? emiOf(Number(asked.amount), offer.rate_bp / 100, asked.tenure_months) : Number(asked.emi) }] : []),
+    ...(asked ? [{ label: 'Requested', amount: asked.amount, tenure: asked.tenure_months, rate, emi: offer ? emiOf(Number(asked.amount), offer.rate_bp / 100, asked.tenure_months) : Number(asked.emi) }] : []),
     ...(offer && offerEmi && !(asked && Number(asked.amount) === Number(offer.amount) && asked.tenure_months === offer.tenure_months)
-      ? [{ label: 'Recommended', amount: offer.amount, tenure: offer.tenure_months, emi: Number(offerEmi) }] : []),
+      ? [{ label: 'Recommended', amount: offer.amount, tenure: offer.tenure_months, rate, emi: Number(offerEmi) }] : []),
+    ...(changed ? [{ label: 'New terms', amount: changed.amount, tenure: changed.tenure_months, rate: Number(changed.rate_percent), emi: Number(changed.emi) }] : []),
   ]
   const count = (status: string) => rules.filter((r) => r.status === status).length
   const docs = a.run.steps.find((x) => x.step === 'load_application')?.verified_documents

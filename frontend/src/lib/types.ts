@@ -113,7 +113,7 @@ export type Application = {
   requested: { amount: string; tenure_months: number }
   declared: { monthly_net: string | null; other_lender_emi: string | null; credit_history: string | null }
   terms: { kind: string; amount: string; rate_percent: string; tenure_months: number; emi: string }[]
-  loan: (KeyFacts & { approved: boolean }) | null // the loan going ahead: as approved, else as asked for (or as a Branch Manager changed it)
+  loan: (KeyFacts & { approved: boolean; changed: boolean }) | null // the loan going ahead: as approved, else as asked for (or as a Branch Manager changed it)
   risk: { word: 'Good' | 'Moderate' | 'Risky'; why: string } | null
   intake: { completed: boolean; completed_at: string | null; missing_details: string[] }
   income_credited_here: boolean
