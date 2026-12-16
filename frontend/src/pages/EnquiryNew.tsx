@@ -94,7 +94,7 @@ function NewEnquiry() {
   }
   // income proof chosen in section 4: uploaded and read by the AI right after the draft is saved
   const [proofs, setProofs] = useKept<{ type: IncomeType; file: File }[]>('proofs', [])
-  const [progress, setProgress] = useState<string | null>(null)
+  const [progress, setProgress] = useState<{ text: string; type: IncomeType; file: string } | null>(null)
   const employment = mode === 'existing' ? customer?.employment_type ?? '' : person.employment_type
   // the files chosen in one section (ID proof, or income proof), each removable before saving
   const staged = (group: DocGroup) => proofs.some((p) => groupOf(p.type) === group) && (
@@ -191,7 +191,7 @@ function NewEnquiry() {
       const e = await api<Enquiry>('/enquiries', { body })
       toast.success(`Enquiry ${e.reference} saved as a draft`)
       for (const [n, p] of proofs.entries()) {  // one at a time: each is read by the AI before the next
-        setProgress(`Reading document ${n + 1} of ${proofs.length} with AI…`)
+        setProgress({ text: `Reading document ${n + 1} of ${proofs.length} with AI…`, type: p.type, file: p.file.name })
         try {
           await api(`/enquiries/${e.id}/documents?doc_type=${p.type}&file_name=${encodeURIComponent(p.file.name)}`, { method: 'PUT', file: p.file })
         } catch (err) {
@@ -340,12 +340,12 @@ function NewEnquiry() {
         {staged('id')}
         <IncomePicker group="id" onPick={pick} busy={busy} counts={counts} />
       </section>
-      {progress && <AiReviewing key={progress} label={progress.replace('Reading ', '').replace(' with AI…', '')} />}
+      {progress && <AiReviewing key={progress.text} type={progress.type} label={progress.file} />}
 
       {problem && <Banner tone="problem">{problem}</Banner>}
       <div className="flex justify-end gap-2">
         <Button variant="outline" onClick={() => { kept.clear(); navigate('/enquiries') }} disabled={busy}>Cancel</Button>
-        <Button onClick={submit} disabled={busy}>{busy && <Loader2 className="animate-spin" />} {progress ?? 'Save draft and check'}</Button>
+        <Button onClick={submit} disabled={busy}>{busy && <Loader2 className="animate-spin" />} {progress?.text ?? 'Save draft and check'}</Button>
       </div>
     </div>
   )

@@ -172,22 +172,39 @@ export function IncomePicker({ onPick, busy, group = 'income', initial, employme
   )
 }
 
-const REVIEW_STEPS = ['Reading the document', 'Finding the income figures', 'Checking the name and the period', 'Working out the monthly income']
+// What the AI really does with each kind of document (backend/app/income_proof.py), step by step
+const ID_STEPS = ['Finding the name and date of birth on it', "Matching the name with the customer's record", "Matching the date of birth with the customer's record"]
+const REVIEW_STEPS: Record<IncomeType | 'CONVERT', string[]> = {
+  PAN_CARD: ['Reading the PAN card', 'Finding the name, date of birth and PAN number', "Matching the name with the customer's record",
+    "Matching the date of birth and PAN number with the customer's record"],
+  AADHAAR_MASKED: ['Reading the Aadhaar', 'Checking the Aadhaar number is masked (only the last 4 digits shown)', ...ID_STEPS],
+  DRIVING_LICENCE: ['Reading the driving licence', 'Checking no full Aadhaar number is printed on it', ...ID_STEPS],
+  PASSPORT: ['Reading the passport', 'Checking no full Aadhaar number is printed on it', ...ID_STEPS],
+  BANK_STATEMENT: ['Reading the bank statement', 'Finding the account holder, bank and statement period', 'Adding up the salary credits and EMI payments',
+    'Checking the statement covers 6 months', 'Working out the monthly income and EMIs'],
+  SALARY_SLIP: ['Reading the salary slip', 'Finding the employee name, employer and month', 'Reading the gross pay, deductions and net pay',
+    "Matching the name with the customer's record", 'Comparing the net pay with the bank statement'],
+  ITR: ['Reading the income tax return', 'Finding the name, PAN and assessment year', 'Reading the gross total income',
+    'Working out the monthly income (gross total income ÷ 12)', 'Comparing it with the bank statement'],
+  PENSION_ORDER: ['Reading the pension proof', "Finding the pensioner's name", 'Reading the monthly pension', 'Comparing it with the bank statement'],
+  CONVERT: ['Checking the required documents are all in', 'Checking every problem was verified and passed', 'Creating the application with the requested terms',
+    'Moving each document into the application'],
+}
 
-/** While the AI reads an income document: its steps light up one after another (only opacity and transform animate: no lag). */
-export function AiReviewing({ label }: { label: string }) {
+export function AiReviewing({ label, type }: { label: string; type: IncomeType | 'CONVERT' }) {
+  const steps = REVIEW_STEPS[type]
   const [step, setStep] = useState(0)
   useEffect(() => {
-    const id = window.setInterval(() => setStep((s) => Math.min(s + 1, REVIEW_STEPS.length - 1)), 1600)
+    const id = window.setInterval(() => setStep((s) => Math.min(s + 1, steps.length - 1)), 1600)
     return () => window.clearInterval(id)
-  }, [])
+  }, [steps.length])
   return (
     <div className="ai-review space-y-2 rounded-lg border border-brand/30 bg-brand/5 px-4 py-3" role="status" aria-live="polite">
       <p className="flex items-center gap-2 text-sm font-medium">
         <span className="ai-review__orb" aria-hidden="true" /> AI agents are reviewing {label}
       </p>
       <ol className="space-y-1 pl-1 text-xs">
-        {REVIEW_STEPS.map((s, i) => (
+        {steps.map((s, i) => (
           <li key={s} className={`ai-review__step flex items-center gap-2 ${i < step ? 'is-done' : i === step ? 'is-active' : ''}`}>
             {i < step ? <CheckCircle2 className="size-3.5 text-good" /> : i === step ? <Loader2 className="size-3.5 animate-spin text-brand" />
               : <span className="inline-block size-3.5 rounded-full border border-line" />}

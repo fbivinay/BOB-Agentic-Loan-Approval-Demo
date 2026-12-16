@@ -44,7 +44,7 @@ function Detail() {
   const [problem, setProblem] = useState<string | null>(null)
   const [rechecking, setRechecking] = useState(false)
   const [uploading, setUploading] = useState<DocGroup | null>(null)
-  const [uploadingFile, setUploadingFile] = useState('')  // "2 of 3" when several files were chosen
+  const [uploadingFile, setUploadingFile] = useState<{ type: IncomeType; label: string } | null>(null)  // the file being read, "(2 of 3)" when several
   const [converting, setConverting] = useState(false)  // documents move across and the AI verifies them before the application opens
   useEffect(() => { if (e) setLoan(loanOf(e)) }, [e])
 
@@ -134,13 +134,13 @@ function Detail() {
               )} />
             ))}</ul>
           : <p className="text-sm text-muted-foreground">{{ income: 'No income proof uploaded yet.', pan: 'No PAN card uploaded yet.', id: 'No Aadhaar, driving licence or passport uploaded yet.' }[group]}</p>}
-        {uploading === group && <AiReviewing key={uploadingFile} label={{ income: 'the income proof', pan: 'the PAN card', id: 'the ID proof' }[group] + uploadingFile} />}
+        {uploading === group && uploadingFile && <AiReviewing key={uploadingFile.label} type={uploadingFile.type} label={uploadingFile.label} />}
         {editable && (
           <IncomePicker group={group} employment={e.applicant.employment_type} busy={!!uploading}
             counts={docs.reduce<Record<string, number>>((c, d) => ({ ...c, [d.doc_type]: (c[d.doc_type] ?? 0) + 1 }), {})} initial={docs[docs.length - 1]?.doc_type} onPick={async (type: IncomeType, files: File[]) => {
             setUploading(group)
             for (const [i, file] of files.entries()) {  // one after another: each upload updates the same enquiry
-              setUploadingFile(files.length > 1 ? `, file ${i + 1} of ${files.length}` : '')
+              setUploadingFile({ type, label: files.length > 1 ? `${file.name} (${i + 1} of ${files.length})` : file.name })
               const bad = checkUpload(file)
               if (bad) toast.error(`${file.name}: ${bad}`)
               else await run(() => api(`/enquiries/${e.id}/documents?doc_type=${type}&file_name=${encodeURIComponent(file.name)}`, { method: 'PUT', file }),
@@ -201,7 +201,7 @@ function Detail() {
 
       <DocumentsSummary e={e} />
 
-      {converting && <AiReviewing label="the documents as they move into the application" />}
+      {converting && <AiReviewing type="CONVERT" label="the enquiry before it becomes an application" />}
       {docSection('income')}
       {docSection('pan')}
       {docSection('id')}
