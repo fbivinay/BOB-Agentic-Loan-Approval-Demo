@@ -33,14 +33,15 @@ Good first customer: `Existing customers / With CIBIL / 1 Salaried private / Pro
 
 ## 3. Raise an enquiry (Loan Officer)
 
-**Enquiries → New enquiry.** Search the customer ID, enter the loan amount, press **Check CIBIL score**, upload the documents and press **Save draft and check**.
-The AI reads every document and shows how much the customer can borrow, at what rate and EMI.
+**Enquiries → New enquiry.** Search the customer ID, enter the loan amount and press **Check CIBIL score**.
+Upload the documents: each has its own row. The 6-month bank statement, PAN card and ID proof are required; salary slips and income tax returns are optional. A green **Uploaded** tick shows next to each one.
+Press **Save draft and check**. The AI reads each document and ticks every step as it really happens (reading, matching with the customer's record, comparing with the bank statement), showing what it found. Then it shows how much the customer can borrow, at what rate and EMI.
 
 ![Raise an enquiry](docs/readme/2-enquiry.gif)
 
 ## 4. Convert it to an application and forward it (Loan Officer)
 
-**Convert to application → Complete intake.** On **Documents**, press **Attest documents complete**. The AI then assesses the file and gives its recommendation.
+**Convert to application** (the steps tick live as the documents move across) **→ Complete intake.** On **Documents**, press **Attest documents complete**. The AI then assesses the file and gives its recommendation.
 On **Decision**, press **Forward for review**. The file now waits for a manager.
 
 ![Convert and forward](docs/readme/3-application.gif)
