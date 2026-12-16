@@ -123,7 +123,7 @@ def approval_email(name: str, reference: str, amount, rate_bp: int, tenure_month
     demo = ("This is a demonstration email from Baroda Lending Desk (Demo), using synthetic data and demo parameters. It is not from Bank of Baroda and "
             f"is not a loan offer. Demo routing: it was addressed to {intended or 'the applicant'} and redirected to a test inbox.")
     closing = (f"Attached: the sanction letter, the Key Facts Statement (KFS) and the EMI schedule. Please read the KFS before you accept; it is valid until "
-               f"{valid_until:%d %b %Y}. To accept, visit your branch with your original KYC documents.")
+               f"{valid_until:%d %b %Y}.")
     return render_email(name, "Your personal loan application {ref} has been sanctioned.", reference, lines, closing, demo)
 
 
