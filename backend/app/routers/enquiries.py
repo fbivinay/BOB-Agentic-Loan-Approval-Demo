@@ -16,7 +16,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field, model_validator
 
-from app import bank_statement, income_proof, jobs
+from app import bank_statement, income_proof, jobs, progress
 from app.auth import Staff, require_any_permission, require_permission
 from app.config import settings
 from app.db import get_conn, staff_tx
@@ -25,6 +25,7 @@ from app.storage import MAX_BYTES, get_storage, sniff
 from app.policy import indicative, ruleset
 
 router = APIRouter(tags=["enquiries"])
+TOKEN = r"^[A-Za-z0-9-]{8,64}$"  # the page's name for one upload or conversion, to poll its live steps (app/progress.py)
 PAN_LOOKUPS_PER_DAY = 100  # per member of staff: enough for a branch's day, not for harvesting the records
 MAX_INCOME_DOCUMENTS = 12  # ITRs for 2 years, slips for 3 months, statements: room for all, not for a flood
 EXTENSIONS_OF = {"pdf": {"pdf"}, "png": {"png"}, "jpg": {"jpg", "jpeg"}}  # a file name must match what its bytes are
@@ -541,7 +542,8 @@ def recheck_credit(enquiry_id: UUID, body: Recheck, staff: Staff = Depends(requi
 async def upload_income_proof(enquiry_id: UUID, request: Request, doc_type: Literal["ITR", "SALARY_SLIP", "BANK_STATEMENT", "PAN_CARD", "AADHAAR_MASKED", "PASSPORT", "DRIVING_LICENCE",
                                                                                           "PENSION_ORDER"],
                               file_name: str = Query(min_length=1, max_length=200), staff: Staff = Depends(require_permission("enquiry.manage")),
-                              conn=Depends(get_conn), storage=Depends(get_storage), deps=Depends(jobs.get_job_deps), today: date = Depends(get_today)):
+                              conn=Depends(get_conn), storage=Depends(get_storage), deps=Depends(jobs.get_job_deps), today: date = Depends(get_today),
+                              progress_token: str | None = Query(None, alias="progress", max_length=64, pattern=TOKEN)):
     """Income proof (section 4): stored, read by the AI for its main figures, and those figures used for the enquiry's estimate. The raw
     file is the request body, as for application documents."""
     data = bytearray()
@@ -556,7 +558,7 @@ async def upload_income_proof(enquiry_id: UUID, request: Request, doc_type: Lite
     if name.rsplit(".", 1)[-1].lower() not in EXTENSIONS_OF[kind[1]]:
         raise HTTPException(415, f"The file's contents are {kind[0]}, which does not match its name")
     try:
-        return await run_in_threadpool(save_income_proof, conn, storage, deps, staff, enquiry_id, doc_type, name, kind, bytes(data), today)
+        return await run_in_threadpool(save_income_proof, conn, storage, deps, staff, enquiry_id, doc_type, name, kind, bytes(data), today, progress_token)
     except HTTPException:
         raise
     except Exception as e:
@@ -567,10 +569,78 @@ async def upload_income_proof(enquiry_id: UUID, request: Request, doc_type: Lite
         raise HTTPException(500, f"The file could not be saved ({type(e).__name__}). Try again; if it keeps failing, upload it in the application.") from None
 
 
-def save_income_proof(conn, storage, deps, staff: Staff, enquiry_id: UUID, doc_type: str, name: str, kind: tuple[str, str], data: bytes, today: date) -> dict:
+INCOME_KINDS = ("BANK_STATEMENT", "SALARY_SLIP", "ITR", "PENSION_ORDER")
+# what the AI reads on each kind of document (the fields in docproc.FIELDS), as shown while it reads
+READ_LABEL = {
+    "PAN_CARD": "Reading the PAN card with AI: name, date of birth and PAN number",
+    "AADHAAR_MASKED": "Reading the Aadhaar with AI and checking the number is masked",
+    "DRIVING_LICENCE": "Reading the driving licence with AI and checking no full Aadhaar number is on it",
+    "PASSPORT": "Reading the passport with AI and checking no full Aadhaar number is on it",
+    "BANK_STATEMENT": "Reading the bank statement with AI: account holder, period, salary credits and EMIs",
+    "SALARY_SLIP": "Reading the salary slip with AI: employee, employer, month and net pay",
+    "ITR": "Reading the income tax return with AI: name, PAN, assessment year and gross income",
+    "PENSION_ORDER": "Reading the pension proof with AI: pensioner and monthly pension",
+}
+SHOWS = {"SALARY_SLIP": "Salary slips show", "ITR": "Income tax return shows", "PENSION_ORDER": "Pension proof shows"}  # income_proof.mismatches' wording
+
+
+def upload_steps(doc_type: str) -> list[tuple[str, str]]:
+    match = ("Matching the name, date of birth and PAN with the customer's record" if doc_type == "PAN_CARD"
+             else "Matching the name and date of birth with the customer's record" if doc_type in income_proof.SECOND_ID
+             else "Matching the name with the customer's record")
+    compare = ("Checking it covers 6 months and agrees with the other income proof" if doc_type == "BANK_STATEMENT"
+               else "Comparing the income with the bank statement" if doc_type in INCOME_KINDS else "Updating the indicative loan figures")
+    return [("read", READ_LABEL[doc_type]), ("match", match), ("compare", compare), ("save", "Saving the document to the enquiry")]
+
+
+def _found(r: dict) -> str:
+    """What the AI found on the document, in a line."""
+    if r.get("not_read"):
+        return f"Could not be read: {r['not_read']}. It is read again in the application."
+    bits = [r.get("name") or "no name found", r.get("period"), r.get("issuer")]
+    if r.get("monthly_income"):
+        bits.append(f"₹{Decimal(r['monthly_income']):,.0f} a month ({r.get('basis')})")
+    return "Found: " + " · ".join(b for b in bits if b)
+
+
+def _matched(r: dict) -> str:
+    if r.get("not_read"):
+        return "Not matched: the document could not be read"
+    if r.get("problems"):
+        return "; ".join(r["problems"])
+    if not r.get("name"):
+        return "No name found to match"
+    what = ["Name", *(w for k, w in (("dob", "date of birth"), ("pan", "PAN")) if r.get(k))]
+    return f"{', '.join(what[:-1])} and {what[-1]} match" if len(what) > 1 else "Name matches"
+
+
+def _compared(doc_type: str, reading: dict, docs: list[dict]) -> str:
+    if doc_type not in INCOME_KINDS:
+        return "Indicative figures updated"
+    if reading.get("not_read"):
+        return "Not compared: the document could not be read"
+    issues = [t for t in income_proof.cross_check(docs) if doc_type == "BANK_STATEMENT" or t.startswith(SHOWS[doc_type])]
+    if issues:
+        return "; ".join(issues)
+    if doc_type == "BANK_STATEMENT":
+        others = [d for d in docs if d["doc_type"] in SHOWS]
+        return f"Covers {reading.get('months') or 'an unknown number of'} months" + ("; agrees with the other income proof" if others else "")
+    return "Agrees with the bank statement" if any(d["doc_type"] == "BANK_STATEMENT" for d in docs) else "No bank statement yet to compare with"
+
+
+@router.get("/enquiry-progress/{token}")
+def upload_progress(token: str, staff: Staff = Depends(require_any_permission("enquiry.manage", "application.intake"))):
+    """The live steps of an upload or conversion this person started (the page ticks them as they finish); null until it starts."""
+    return {"steps": progress.read(token, staff.user_id)}
+
+
+def save_income_proof(conn, storage, deps, staff: Staff, enquiry_id: UUID, doc_type: str, name: str, kind: tuple[str, str], data: bytes, today: date,
+                      token: str | None = None) -> dict:
     import hashlib
     from uuid import uuid4
 
+    steps = progress.Steps(token, staff.user_id, upload_steps(doc_type))
+    steps.start("read")
     row = load(conn, enquiry_id)
     if row["status"] != "DRAFT":
         raise HTTPException(409, f"Income proof can be added only to a DRAFT enquiry (this one is {row['status']})")
@@ -581,9 +651,13 @@ def save_income_proof(conn, storage, deps, staff: Staff, enquiry_id: UUID, doc_t
         fields, how = income_proof.fields_of(conn, deps, doc_type, data, mime)
         reading = income_proof.summarise(doc_type, fields, row) | {"read_how": how}
     except income_proof.FullAadhaar as e:
+        steps.fail("read", str(e))
         raise HTTPException(409, str(e)) from None  # never kept
     except income_proof.NotRead as e:
         reading = {"kind": income_proof.LABEL[doc_type], "not_read": str(e)}
+    steps.done("read", _found(reading))
+    steps.done("match", _matched(reading))
+    steps.start("compare")
     doc_id = uuid4()
     path = f"enquiries/{enquiry_id}/{doc_id}.{ext}"
     docs = [*row["income_documents"], {"doc_type": doc_type, "reading": reading}]
@@ -591,6 +665,8 @@ def save_income_proof(conn, storage, deps, staff: Staff, enquiry_id: UUID, doc_t
     inputs = with_documents(row["indicative"]["inputs"], docs)
     inputs["documents_available"] = sorted((set(inputs["documents_available"]) & known_codes(rs)) | {income_proof.REQUIREMENT[doc_type]})
     est = compute(rs, row, inputs, today)
+    steps.done("compare", _compared(doc_type, reading, docs))
+    steps.start("save")
     stored = False
     try:
         with staff_tx(conn, staff.user_id, staff.role):
@@ -613,6 +689,7 @@ def save_income_proof(conn, storage, deps, staff: Staff, enquiry_id: UUID, doc_t
         if stored:  # stored, but the record did not commit: remove the orphan
             storage.remove(path)
         raise
+    steps.done("save", "Saved")
     return view(load(conn, enquiry_id))
 
 
@@ -746,8 +823,14 @@ def carry_passes(conn, app_id, carried: list) -> None:
 
 @router.post("/enquiries/{enquiry_id}/convert", status_code=201)
 def convert_enquiry(enquiry_id: UUID, body: Convert, background: BackgroundTasks, staff: Staff = Depends(require_permission("application.intake")),
-                    conn=Depends(get_conn), storage=Depends(get_storage), deps=Depends(jobs.get_job_deps), lakehouse=Depends(get_lakehouse)):
+                    conn=Depends(get_conn), storage=Depends(get_storage), deps=Depends(jobs.get_job_deps), lakehouse=Depends(get_lakehouse),
+                    progress_token: str | None = Query(None, alias="progress", max_length=64, pattern=TOKEN)):
     """The customer has chosen to apply formally. Creates the application (INTAKE) and its requested terms; nothing else starts."""
+    steps = progress.Steps(progress_token, staff.user_id, [("docs", "Checking the required documents are all in"),
+                                                           ("problems", "Checking every problem was verified and passed"),
+                                                           ("create", "Creating the application with the requested terms"),
+                                                           ("move", "Moving each document into the application")])
+    steps.start("docs")
     with staff_tx(conn, staff.user_id, staff.role):
         row = conn.execute("SELECT * FROM enquiries WHERE id = %s FOR UPDATE", (enquiry_id,)).fetchone()
         if row is None:
@@ -759,10 +842,17 @@ def convert_enquiry(enquiry_id: UUID, body: Convert, background: BackgroundTasks
         full = load(conn, enquiry_id)
         missing = income_proof.missing_id(full["income_documents"], full["employment_type"])
         if missing:
+            steps.fail("docs", f"Missing: {' and '.join(missing)}")
             raise HTTPException(409, f"Upload the required documents first: {' and '.join(missing)}.")
-        unchecked = [p["text"] for p in income_proof.problem_items(full["income_documents"])[0]]  # name, date of birth, PAN or income
+        steps.done("docs", f"{len(full['income_documents'])} documents in")
+        steps.start("problems")
+        unchecked_items, passed_items = income_proof.problem_items(full["income_documents"])
+        unchecked = [p["text"] for p in unchecked_items]  # name, date of birth, PAN or income
         if unchecked:
+            steps.fail("problems", f"{len(unchecked)} not passed yet")
             raise HTTPException(409, f"Check each problem and choose Verify and pass first. {'. '.join(unchecked)}.")
+        steps.done("problems", f"{len(passed_items)} passed by staff" if passed_items else "No problems found")
+        steps.start("create")
         ind = row["indicative"]
         rate_bp = int(round(Decimal(ind["rate_range_percent"][1]) * 100))  # requested at the top of the indicative range, confirmed at assessment
         inp = ind["inputs"]  # the draft's declared figures are frozen onto the application
@@ -774,7 +864,10 @@ def convert_enquiry(enquiry_id: UUID, body: Convert, background: BackgroundTasks
         conn.execute("INSERT INTO application_terms (application_id, kind, amount, rate_bp, tenure_months, created_by) VALUES (%s, 'REQUESTED', %s, %s, %s, %s)",
                      (app["id"], row["requested_amount"], rate_bp, row["requested_tenure_months"], staff.user_id))
         conn.execute("UPDATE enquiries SET status = 'CONVERTED', converted_application_id = %s, version = version + 1, updated_at = now() WHERE id = %s", (app["id"], enquiry_id))
+    steps.done("create", f"Application {app['reference']} created")
+    steps.start("move")
     carried = carry_income_proof(conn, storage, staff, enquiry_id, app["id"])
+    steps.done("move", f"{len(carried)} document{'' if len(carried) == 1 else 's'} moved; the AI verifies them in the application")
     if deps.kick:  # straight after the response: the application page shows them being read and fills in as they are verified
         background.add_task(after_conversion, deps, lakehouse, staff, app["id"], carried)
     return {"application_id": str(app["id"]), "reference": app["reference"], "status": app["status"], "version": app["version"],

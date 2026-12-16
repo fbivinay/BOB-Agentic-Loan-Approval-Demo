@@ -44,8 +44,8 @@ function Detail() {
   const [problem, setProblem] = useState<string | null>(null)
   const [rechecking, setRechecking] = useState(false)
   const [uploading, setUploading] = useState<DocGroup | null>(null)
-  const [uploadingFile, setUploadingFile] = useState<{ type: IncomeType; label: string } | null>(null)  // the file being read, "(2 of 3)" when several
-  const [converting, setConverting] = useState(false)  // documents move across and the AI verifies them before the application opens
+  const [uploadingFile, setUploadingFile] = useState<{ token: string; label: string } | null>(null)  // the file being read, "(2 of 3)" when several
+  const [converting, setConverting] = useState<string | null>(null)  // documents move across and the AI verifies them before the application opens
   useEffect(() => { if (e) setLoan(loanOf(e)) }, [e])
 
   if (error) return <Banner tone="problem">{error.message}</Banner>
@@ -66,10 +66,11 @@ function Detail() {
   }
 
   async function convert() {
-    setConverting(true)
-    const r = await run(() => api<{ application_id: string; reference: string; warnings: string[] }>(`/enquiries/${e!.id}/convert`,
+    const token = crypto.randomUUID()
+    setConverting(token)
+    const r = await run(() => api<{ application_id: string; reference: string; warnings: string[] }>(`/enquiries/${e!.id}/convert?progress=${token}`,
       { body: { expected_version: e!.version, confirm: true } }), { onDone: reload })
-    setConverting(false)
+    setConverting(null)
     if (r) {
       toast.success(`Application ${r.reference} created`)
       r.warnings.forEach((w) => toast.warning(w))
@@ -134,16 +135,17 @@ function Detail() {
               )} />
             ))}</ul>
           : <p className="text-sm text-muted-foreground">{{ income: 'No income proof uploaded yet.', pan: 'No PAN card uploaded yet.', id: 'No Aadhaar, driving licence or passport uploaded yet.' }[group]}</p>}
-        {uploading === group && uploadingFile && <AiReviewing key={uploadingFile.label} type={uploadingFile.type} label={uploadingFile.label} />}
+        {uploading === group && uploadingFile && <AiReviewing key={uploadingFile.token} token={uploadingFile.token} label={uploadingFile.label} />}
         {editable && (
           <IncomePicker group={group} employment={e.applicant.employment_type} busy={!!uploading}
             counts={docs.reduce<Record<string, number>>((c, d) => ({ ...c, [d.doc_type]: (c[d.doc_type] ?? 0) + 1 }), {})} initial={docs[docs.length - 1]?.doc_type} onPick={async (type: IncomeType, files: File[]) => {
             setUploading(group)
             for (const [i, file] of files.entries()) {  // one after another: each upload updates the same enquiry
-              setUploadingFile({ type, label: files.length > 1 ? `${file.name} (${i + 1} of ${files.length})` : file.name })
+              const token = crypto.randomUUID()
+              setUploadingFile({ token, label: files.length > 1 ? `${file.name} (${i + 1} of ${files.length})` : file.name })
               const bad = checkUpload(file)
               if (bad) toast.error(`${file.name}: ${bad}`)
-              else await run(() => api(`/enquiries/${e.id}/documents?doc_type=${type}&file_name=${encodeURIComponent(file.name)}`, { method: 'PUT', file }),
+              else await run(() => api(`/enquiries/${e.id}/documents?doc_type=${type}&file_name=${encodeURIComponent(file.name)}&progress=${token}`, { method: 'PUT', file }),
                 { ok: files.length > 1 ? `${file.name} read` : 'Document read', onDone: reload })
             }
             setUploading(null)
@@ -201,7 +203,7 @@ function Detail() {
 
       <DocumentsSummary e={e} />
 
-      {converting && <AiReviewing type="CONVERT" label="the enquiry before it becomes an application" />}
+      {converting && <AiReviewing key={converting} token={converting} sending="Sending the request" label="the enquiry before it becomes an application" />}
       {docSection('income')}
       {docSection('pan')}
       {docSection('id')}
