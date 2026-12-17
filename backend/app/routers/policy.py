@@ -304,17 +304,19 @@ def public_updates(conn=Depends(get_conn)):
 
 
 @router.get("/public/policy/sources")
-def public_sources():
-    """The knowledge base's official sources, newest first. Cached for ten minutes: the page is public and each read queries BigQuery."""
+def public_sources(conn=Depends(get_conn)):
+    """The knowledge base's official sources, newest first, and when the monitor last checked them. The source list is cached for ten
+    minutes: the page is public and each read queries BigQuery. fetched_at moves only when a page's text changed and a new copy was saved."""
     import time
 
     from app.config import settings
     from app.lakehouse import _run
 
+    last_checked = _stale(conn)["last_success"]
     if _public_cache.get("at", 0) > time.time() - 600:
-        return _public_cache["data"]
+        return _public_cache["data"] | {"last_checked": last_checked}
     rows = _run(f"SELECT source_id, ANY_VALUE(publisher) AS publisher, ANY_VALUE(title) AS title, ANY_VALUE(url) AS url, "
                 f"MAX(fetched_at) AS fetched_at FROM `{settings.gcp_project}.lh_curated.policy_chunks` GROUP BY source_id ORDER BY fetched_at DESC", {})
     data = {"sources": [{**r, "fetched_at": str(r["fetched_at"])} for r in rows]}
     _public_cache.update(at=time.time(), data=data)
-    return data
+    return data | {"last_checked": last_checked}
